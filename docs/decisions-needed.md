@@ -24,6 +24,14 @@
   (결과 동일, 추론 탭 임계값 슬라이더도 빨라질 수 있음). 에디션에서만 고치면 다음 main→zone
   sync 때 충돌 가능성이 생긴다. ① 에디션에서만 ② main에서 먼저 고친 뒤 sync로 받기
   ③ 에디션에서 고치고 나중에 main에 별도 적용 — 구현 진행은 막지 않음(기본 ①).
+  **2026-11-12 충돌 검토(리더)**: 지금 origin/main(`4ae5eae`)을 에디션(`06b0ea9`)에 시험 병합하면
+  `inference_engine.py`는 **충돌 없이 자동 병합**된다(main의 유일한 변경 `1101e73`이 에디션에 이미
+  같은 내용으로 들어와 있음). 충돌은 `release.ini`·`leader-log.md`·`tests/test_training_performance.py`
+  3개뿐이고 이번 성능 작업과 무관(sync 때마다 나던 종류). 앞으로의 위험: main이 `refilter`·
+  `_compute_blobs_and_filter`·`_colorize_and_blend`·`reblend`를 다시 고치면 그 함수에서 충돌 —
+  이 파일의 main 변경은 최근 10회 중 4회가 이 함수들(오버레이·필터)이었고 마지막 변경은 2026-11-05.
+  충돌이 나도 범위는 이 함수들 안이고 에디션 쪽 변경은 동작 동일(결과 비교 스크립트
+  `scripts/check_perf_equivalence.py`로 재확인 가능).
 
 - **main 기존 영문 번역 내부 불일치 4건** — 2026-10-28 존/R분석 탭 i18n 라운드에서
   전체 `app/core/i18n.py` 용어 일관성 감사 중 발견(이번 라운드 범위 밖이라 수정 안

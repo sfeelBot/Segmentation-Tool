@@ -2006,3 +2006,10 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
 
 - **2026-11-12 추가 — BUG-069 사용자 답변**: "타겟 클래스는 무조건 하나야" → 실사용에서 클래스가 2개 이상인
   경우가 없어 해당 없음으로 판단, 코드 수정 없이 QA.md Closed(수정 안 함), decisions-needed 삭제, roadmap 갱신.
+
+- **2026-11-12 추가 — 사용자 답변 "1번 진행 2번 충돌 가능성부터 검토 3번 진행하지마"**:
+  ① push — `cb3f325..06b0ea9` + tag `zone-v1.17.1`/`zone-v1.18.0`/`zone-v1.19.0`/`zone-v1.19.1`.
+  ② D4/D7 main 반영 — 리더가 임시 워크트리에서 origin/main(`4ae5eae`) 시험 병합: `inference_engine.py`
+  자동 병합(충돌 없음), 충돌 3개(`release.ini`, `leader-log.md`, `tests/test_training_performance.py`)는
+  성능 작업과 무관. 결과를 decisions-needed에 기록, 반영 여부는 사용자 결정 대기 유지.
+  ③ BUG-068 — 진행 안 함(Open 유지, roadmap에 표기).
