@@ -3634,3 +3634,17 @@ UI 조작으로 확인 전까지 완료로 간주하지 않음.
   브러시/지우개/이동 도구를 바꿔가며 체크된 버튼에 강조색이 실제로
   보이는지 UI로 확인 필요. 기존 `test_training_performance.py` 실패는
   별도 이슈로 트래킹 필요(이번 범위 아님).
+
+## 2026-11-28 — Continual training Step A (core, trainer.py 무수정)
+
+- 시작/종료: 완료(구현). **검증 에이전트 확인 필요** — 아직 UI/Worker 에 연결되지 않은 순수 core 라 앱 구동으로는 확인 불가, 정적 검토 + `tests/test_continual.py` 기준.
+- 신규 `app/core/continual.py`(Qt 무의존): `load_checkpoint`(기본 weights_only), `check_compat`(차단/경고/정보, §1), `resume_scheduler_name`, `check_scheduler_horizon`(OneCycle 차단, cosine/poly/warmup_cosine 경고), `load_into(model, optimizer, scheduler, ckpt, mode, scaler=None) -> start_epoch`(model 항상 strict, resume 만 opt/sched/scaler 복원), `seed_history`(ckpt history -> 원본 json -> 빈 리스트, best_iou), `source_prefix`, `pick_val_images`(파일명 기준 상속/폴백), `checkpoint_extras`(신규 키 내장 타입 캐스팅). 차단은 `ContinualError`.
+- 설계 메모: Adam 상태를 SGD 에 load_state_dict 하면 torch 가 예외 없이 받아들이므로(param 개수만 검사) `load_into` 가 param_group 키 집합/`config.optimizer` 로 직접 비교해 차단.
+- 신규 `tests/test_continual.py` 25 케이스(스케쥴러 8종 연속성 포함). 전체 `py -m pytest tests -x -q` 132 passed(`python` 은 Store 스텁이라 `py` 사용).
+
+### Step B 인계 사항 (trainer.py)
+1. `TrainingConfig` 에 추가: `init_mode: str = "none"` ("none"|"resume"|"finetune"), `init_checkpoint: str = ""`, `keep_val_split: bool = True` (resume 은 강제 True).
+2. `_train()` 분할부(`_rnd.shuffle` 위): init_mode!=none 이면 `ckpt = continual.load_checkpoint(cfg.init_checkpoint)`, `check_compat(...)` 에러 시 `ContinualError` raise, `names=[p[0].name for p in dataset._pairs]` 로 `pick_val_images(names, ckpt)`; `inherited` 면 val/train idx 사용, 아니면 기존 셔플 + note 로그/경고. (finetune 이고 keep_val_split False 면 기존 경로.)
+3. 모델 `.to(device)` 직후/optimizer·scaler·scheduler 생성 직후: Resume 이면 `cfg.scheduler = resume_scheduler_name(ckpt, cfg.scheduler)` 를 `_build_scheduler` 전에 적용, `check_scheduler_horizon(ckpt, cfg.scheduler, cfg.epochs, len(train_loader))`, 이어서 `start_epoch = load_into(model, optimizer, scheduler, ckpt, mode, scaler)`; 이후 `del ckpt`. (model 로드는 optimizer 생성 전에 해도 무방하나 한 번에 호출하려면 scheduler 생성 후.)
+4. 에폭 루프 `range(start_epoch + 1, cfg.epochs + 1)`, `training_started` total_epochs=cfg.epochs; `history`=seed 와 별도 변수로 두고(`seed_history`), `best_iou`=seed 값. BUG-026 분기(`if stopped_early and history`, validation `if history and self._stop`)는 `run_epochs_done`(이번 실행 완료 epoch 수) 기준으로 변경.
+5. 체크포인트 dict: `checkpoint.update(continual.checkpoint_extras(history=..., best_iou=..., val_images=<val 파일명>, mode=..., parent=<원본 파일명>, parent_epoch=start_epoch, scaler=scaler))` + `config["optimizer"]=cfg.optimizer` 추가. 종료 시 JSON/PNG 는 seed 포함 전체 history. 원본 체크포인트는 쓰지 않음(새 prefix, D3). 일반 학습도 신규 키를 저장(mode=None).
