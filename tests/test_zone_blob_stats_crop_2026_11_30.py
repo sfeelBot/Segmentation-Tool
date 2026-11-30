@@ -75,6 +75,24 @@ def test_equals_legacy(shape, seed):
     assert zone_blob_stats(zones, ai, final, conf) == _legacy_zone_blob_stats(zones, ai, final, conf)
 
 
+@pytest.mark.parametrize("seed", range(4))
+def test_irregular_blob_centroids_bit_identical(seed):
+    # 불규칙(점박이) 블랍: 사각형과 달리 (Σx)/n + x0 가 (Σx + x0·n)/n 과 1ulp 달라질 수 있다.
+    h, w = 1500, 2000
+    rng = np.random.default_rng(seed)
+    final = np.zeros((h, w), bool)
+    for _ in range(20):
+        x, y = int(rng.integers(300, w - 300)), int(rng.integers(300, h - 300))
+        bw, bh = int(rng.integers(20, 250)), int(rng.integers(20, 250))
+        final[y:y + bh, x:x + bw] |= rng.random((bh, bw)) < 0.6
+    ai = final & (rng.random((h, w)) < 0.5)
+    conf = rng.random((h, w)).astype(np.float32)
+    zones = _zones(h, w)
+    new = zone_blob_stats(zones, ai, final, conf)
+    assert len(new) > 100
+    assert new == _legacy_zone_blob_stats(zones, ai, final, conf)   # == (np.isclose 금지)
+
+
 def test_empty_mask():
     h, w = 100, 120
     zones = _zones(h, w)

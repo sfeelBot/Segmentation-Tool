@@ -272,9 +272,11 @@ def zone_blob_stats(
         cnt = int(ai_cnt[lbl])
         ai_score = float(ai_sum[lbl] / cnt) if cnt > 0 else None
 
-        cx, cy = centroids[lbl]
-        cx += x0   # 원 좌표계로 복원
-        cy += y0
+        # 원 좌표계로 복원. cv2 중심점 = 정수합/면적(float64 나눗셈 1회)이므로 크롭 기준
+        # 정수합을 round로 복원한 뒤 x0·면적을 더해 다시 1회 나누면 전체 이미지 값과 비트 동일.
+        # (Σx)/n + x0 는 (Σx + x0·n)/n 과 1ulp 다를 수 있어 단순 `+= x0` 는 쓰지 않는다.
+        cx = (round(centroids[lbl, 0] * pixel_count) + x0 * pixel_count) / pixel_count
+        cy = (round(centroids[lbl, 1] * pixel_count) + y0 * pixel_count) / pixel_count
         px = min(max(int(round(cx)), 0), w - 1)
         py = min(max(int(round(cy)), 0), h - 1)
         zone_name = "미분류"   # 가장 큰 원 밖("바깥쪽" 존, 2026-10-30 제거)이거나 수동 그리기로
