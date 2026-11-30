@@ -104,7 +104,11 @@ GPU 는 **연산 한계(compute-bound)**: batch 1/4/8 = 32/111/211ms(샘플당 �
 | c. 하이브리드: Conv+ConvT 가중치 NHWC, conv 입력 pre-hook NHWC, BN 입력 pre-hook NCHW | 112.5, 112.8 | +9.4% (느림) | 동일 |
 | d. BN pre-hook 만(conv 입력 변환 없음) | 119.4, 119.6 | +16% (느림) | 동일 |
 | e. Conv2d 만 NHWC | 115.4, 115.6 | +12% (느림) | 동일 |
-| f. ConvTranspose2d 만 NHWC | 106.3, 106.6 | +3% (느림) | 동일 |
+| f. ConvTranspose2d 만 NHWC | 106.3, 106.6 | +3.4% (느림) | 동일 |
 | b. 모델 전체 channels_last | 494.1, 494.6 | 4.8배 (느림) | 동일 |
 
 **하이브리드 레이아웃 미채택(측정: a=103.0 ms, c=112.7 ms).** 합성곱 NHWC 이득보다 BN 전후 레이아웃 변환 비용이 더 커서 모든 변형이 NCHW 보다 느리다. 코드 변경 없음(`perf_layout.py` 미작성). loss 는 모든 변형에서 일치했으나 속도 기준(≥8% 개선) 미달.
+
+GPU 학습 스텝 하한은 NCHW fp16 기준 약 103 ms/batch. 앱 기본 epoch = 이미지 80장(학습) × 패치 50 ÷ batch 4 = 1000 batch 가정 시 103 ms × 1000 × 100 epoch ≈ 2.86h(학습 스텝만) → 검증·전송 포함 약 2.9h, 3h 목표는 여유가 거의 없다. 하이브리드 미채택이므로 이 하한은 유지된다. `cudnn.benchmark`·fused Adam 은 위 'GPU 더블체크' 표에서 이미 측정되어 효과 없음(재스파이크 불필요).
+
+스파이크 스크립트(gpu_hybrid.py)는 저장소에 보존하지 않았다(스크래치 전용); 재현은 위 변형 정의로 가능.
