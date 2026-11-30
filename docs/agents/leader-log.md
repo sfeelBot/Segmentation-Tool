@@ -5,6 +5,106 @@
 
 ## 현재 상황 요약
 
+> **[최신, 2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
+> commit 완료(`a92b37f`), tag `v1.13.3`, push는 사용자 확인 필요.**
+> 사용자 요청: "issue #41 확인해줘." `gh issue view 41`로 확인 — zone 에디션
+> 설치본(`SegmentationModelUIZone`)에서 학습 취소 시
+> `app\widgets\icons.py:24`(`pixmap()`)가 `status_square.svg`를
+> `read_text()`로 읽다 `FileNotFoundError`로 죽어 진행 다이얼로그가
+> 크래시. 코드·git 기록 추적: 해당 아이콘 파일과 그걸 참조하는
+> `training_progress_dialog.py`의 `STATUS_ICON_NAME["stopped"]` 매핑은
+> 같은 커밋(`2ad0165`, 2026-08-20)에서 함께 추가됐고, 그 커밋은
+> `zone-v1.12.0`/`zone-v1.14.0` 모두의 조상이며 `build.spec`도 처음부터
+> `app/resources/icons` 전체를 datas로 패키징함 — 저장소·빌드 설정 자체의
+> 로직 결함은 아니라 사용자 설치 환경(백신 격리, 패키징/설치 중 파일 누락
+> 등) 쪽 문제로 추정, 정확한 원인은 사용자 PC 없이는 확정 불가. 리더가
+> 직접 처리(범위가 작아 서브에이전트 미호출, AGENTS.md 리더 규칙 2) —
+> 근본 수정 방향: 어떤 이유로든 아이콘 리소스가 없어도 공용 로더
+> (`icons.pixmap()`/`icon()`)가 크래시 대신 빈 투명 아이콘 + 경고 로그로
+> 대체하도록 방어 — `icon()`/`pixmap()`은 앱 전역 단일 진입점이라 이
+> 수정으로 어떤 아이콘이 누락되든 동일하게 보호됨(symptom 패치가 아니라
+> shared 함수 수정). 회귀 테스트 `tests/test_icons.py` 2개 추가·통과.
+> main 전체 스위트 107 passed(신규 2건 포함). zone도 공용 코드라 동일
+> 반영, zone 전체 스위트 213 passed 확인 중 `test_zone_step_indicator.py`
+> 1건 실패 재현 — 기존에 문서화된 BUG-049류 테스트 오염(`a.zone.json`
+> 잔존 파일, 이번 수정과 무관)으로 확인, 격리 실행 시 정상. 버전: 호환
+> 버그 수정이라 PATCH, main `v1.13.2`→`v1.13.3`(이미 태그된 버전이라 새
+> 버전 필요), zone `zone-v1.14.2`→`zone-v1.14.3`.
+
+> **[2026-11-05 (12)] 프리셋 모델 num_classes 미전달 버그 수정 —
+> commit 완료(`1101e73`), tag `v1.13.2`, push는 사용자 확인 필요.**
+> 사용자 보고: "상/하부분석(Zone) 탭에서 체크포인트 새로 열기하면 기존
+> 모델을 사용하는데도 'Attention U-Net 프리셋 로드 실패'." 리더가 직접
+> 조사(서브에이전트 미호출 — 원인 범위가 명확해지기 전까진 위임이 과함).
+> 재현 시도: 합성 체크포인트·실제 `trainer._train()` 산출 체크포인트
+> (onecycle 스케줄러 포함) 모두로 `load_model_from_ckpt()`를 직접 호출해봤지만
+> 정상 재구성됨 — 사용자의 정확한 파일 없이는 100% 동일 재현 실패. 대신
+> 코드 추적으로 같은 영역의 확실한 구조적 결함을 발견: `model_loader.py`의
+> `load_from_code()`가 프리셋 클래스를 항상 `cls()`(인자 없음)로 생성해
+> 모든 프리셋의 `num_classes: int = 2` 기본값에 영원히 고정됨 —
+> `training_tab.py`(`_resolve_model_for_job`)·`auto_label_dialog.py`
+> (`_start_quick_train`) 둘 다 실제 라벨 클래스 수(`len(load_classes())`)를
+> 계산은 하면서도 모델 생성자에는 전달하지 않았음. 클래스가 2개보다 많은
+> 프로젝트라면: 학습 시 모델 출력 채널이 실제 라벨과 어긋난 채 저장되고,
+> 재오픈 시 그 어긋난 아키텍처가 다시 재구성되거나(겉보기엔 성공) 실제
+> 추론에서 `load_state_dict(strict=False)`가 head shape mismatch로 터져
+> "로드 실패"로 보일 수 있음 — 사용자가 본 정확한 증상과 정합적인 근본
+> 원인으로 판단, 확정 재현은 못 했지만 고치지 않고 넘기면 재발이 확실한
+> 결함이라 수정. 수정: (1) `load_from_code(code, num_classes=...)` —
+> 주어지면 `cls(num_classes=...)`로 생성, 생성자가 안 받으면(커스텀 코드)
+> `TypeError`를 잡아 인자 없이 폴백. (2) `trainer.py` 체크포인트 `config`에
+> `num_classes` 저장 — 재오픈 시 "지금" 프로젝트 클래스 수가 아니라 "그
+> 체크포인트가 학습된" 클래스 수를 써서, 학습 후 클래스 목록이 바뀌어도
+> 안 어긋나게. 없는 구 체크포인트는 현재 클래스 수로 추정(폴백). (3)
+> `load_model_from_ckpt()`가 예외를 조용히 삼키지 않고 `log.error`/
+> `log.exception`으로 실제 원인 기록 — 재발 시 로그로 바로 진단 가능하게.
+> (4) 학습 경로 2곳에 실제 num_classes 전달. 회귀 테스트
+> `tests/test_preset_num_classes.py` 5개 작성·통과(프리셋 num_classes
+> 전달/기본값 유지/커스텀 코드 폴백/체크포인트 저장값 사용/구 체크포인트
+> 폴백). 전체 스위트 105 passed(main). 공용 코드(`app/core/`,
+> `app/widgets/auto_label_dialog.py`)라 main에서 먼저 고친 뒤 zone
+> worktree에도 동일 수정 반영(zone의 `_resolve_model_for_job` 호출 시그니처도
+> 동일하게 `num_classes` 인자 추가). zone 전체 스위트 201 passed(기존
+> BUG-049류 flaky 2건은 제외하고 별도 확인 — 격리 실행 시 11 passed, 이번
+> 변경과 무관). 버전: 호환 버그 수정이라 PATCH, main `v1.13.1`→`v1.13.2`.
+
+> **[2026-11-03 (11)] `test_stop_mid_second_epoch_...` 실패 버그 수정 —
+> commit 완료(`5588226`), tag `v1.13.1`, push는 사용자 확인 필요.**
+> 직전 (10)번 라운드에서 리더가 발견해 보고한 기존 테스트 실패를 사용자가
+> "버그 수정 요청"으로 승인. 원인 조사: `app/core/trainer.py` 자체는
+> 정상 — 커밋 `0be9c31`(2026-10-28, 학습 중지 응답성 개선)에서 "이미
+> 체크포인트가 있는 epoch는 중지 시 validation/checkpoint 생략" 동작으로
+> 의도적으로 바뀌었는데, 더 이전 BUG-026 커밋(`73c6f32`)에서 작성된
+> `tests/test_training_performance.py`의
+> `test_stop_mid_second_epoch_preserves_first_epoch_and_halts_before_third`가
+> 그 변경 때 갱신되지 않아 옛 동작(forward 6회, epoch 1·2 모두 저장)을
+> 기대하고 있었음 — 낡은 테스트가 원인, 프로덕션 코드 변경 없음. 실제
+> 동작(forward 5회, `epoch_0001.pt`만 저장)에 맞춰 기대값·주석 갱신,
+> main `tests/` 전체 100 passed 확인. 범위가 작아 서브에이전트 없이
+> 리더가 직접 처리(AGENTS.md 리더 규칙 2). zone worktree에도 동일 테스트
+> 수정 반영(zone은 BUG-049 테스트 오염 2건이 별도로 존재하나 이번 건과
+> 무관 — 기존 알려진 결함). 버전: 호환 버그 수정이라 PATCH,
+> `v1.13.0`→`v1.13.1`. push는 아직 사용자 확인 전.
+
+> **[2026-11-03 (10)] 체크포인트 주기 1 고정 + 학습 오류 시 batch size
+> 조절 안내 — commit 완료(`c4d223a`), tag `v1.13.0`, push는 사용자 확인 대기.**
+> 사용자 요청: (1) 학습 시 체크포인트 저장 주기를 1로 고정, (2) 학습 중 문제가
+> 생기면 batch size를 줄여보라는 안내 문구가 팝업에 뜨도록. 작업 범위를
+> 코드로 확인한 뒤(`app/widgets/config_form.py`의 `_ckpt_every` 스핀박스,
+> `app/core/trainer.py`의 `TrainerWorker.run()` 예외 처리 — OOM 전용 경로는
+> 이미 `format_oom_help()`로 batch size 안내가 있었음) 리더가 직접 처리
+> (사소한 1~2줄 수정 범주, 서브에이전트 미호출). `_ckpt_every`를
+> `setValue(1)` + `setEnabled(False)`로 고정, 비-OOM `RuntimeError`/일반
+> `Exception` 경로에 `_with_batch_size_tip()` 헬퍼로 안내 문구 추가. 회귀
+> 테스트(`tests/test_trainer_error_tip.py`) 3개 작성·통과, 기존
+> `test_training_performance.py`/`test_config_form_no_wheel.py`도 재확인
+> (단, `test_stop_mid_second_epoch_...`는 이번 변경과 무관한 기존 실패 —
+> stash로 베이스라인에서도 동일 실패 확인, 별도 이슈로 QA.md 등록 필요).
+> SemVer: 기능 추가라 MINOR, main `v1.12.0`→`v1.13.0`. zone 브랜치
+> (`feature/zone-analysis-tab` worktree)에도 동일 코드 변경을 독립 반영,
+> zone은 `zone-v1.13.1`(미출시, 이전 라운드)이 이번 건과 무관한 별개
+> 기능이라 그대로 이어 쓰지 않고 `zone-v1.14.0`으로 MINOR 범프. 사용자가
+> 완료 후 zone/main 모두 push를 명시적으로 요청 — 테스트 통과 확인 후 바로 진행.
 > **[최신, 2026-11-12] BUG-065 사용자 결정 "편집 초기화" → zone-v1.19.1 구현·검증 완료, tag
 > `zone-v1.19.1`, push는 사용자 확인 필요.** 새 추론 결과를 받은 모든 이미지의 편집 초기화 +
 > 사이드카 즉시 반영. 신규 P3 BUG-068(배치 영역 적용과 경합), BUG-069(타겟 클래스 복귀, 결정
@@ -1821,6 +1921,39 @@ main repo에 `docs/manual/workflow-guide.md`+스크린샷 56장 커밋
 파일)은 그대로 둠 — 최종본은 main에 있으므로 별도 커밋/삭제 안 함. push는
 아직 사용자 확인 전.
 
+## 2026-11-03 (10) — 체크포인트 주기 1 고정 + 학습 오류 batch size 안내
+
+사용자 요청: "학습 시 체크포인트 주기를 1을 고정으로 해줘. 추가로 학습 시
+문제가 생길 때 batch size 조절 문구 팝업을 띄울 수 있도록 해줘. 해당 건은
+완료 후 zone branch, main 모두 push 해줘." 코드 확인 결과 `checkpoint_every`는
+`app/widgets/config_form.py`의 `_ckpt_every` 스핀박스(기본값 5, 사용자가
+조절 가능)였고, 학습 예외는 `app/core/trainer.py`의 `TrainerWorker.run()`
+단일 지점(모든 호출자가 여기로 수렴)에서 `training_error` 시그널로 emit되어
+`training_tab.py`의 `_on_job_error()`가 이미 `QMessageBox.critical()`로
+표시 중 — OOM(`"out of memory"` 포함 RuntimeError)은 기존에 `format_oom_help()`
+로 이미 batch size 축소 안내가 포함돼 있었지만, 그 외 RuntimeError/일반
+Exception 경로에는 안내가 없었음. 범위가 작아(설정값 고정 2줄 + 예외 처리
+헬퍼 1개 추가) 서브에이전트 체계 없이 리더가 직접 처리(AGENTS.md 리더 규칙
+2 — 사소한 수정). 변경: (1) `_ckpt_every.setValue(1)` + `setEnabled(False)`
++ 고정 이유 툴팁(`cfg.ckpt_every_fixed_tip` ko/en 신규), (2) `trainer.py`에
+`_with_batch_size_tip()` 헬퍼 추가해 비-OOM RuntimeError/일반 Exception
+emit 시 공통 적용(OOM 경로는 변경 없음 — 근본 원인이 같은 지점이라 한 곳만
+수정). 회귀 테스트 `tests/test_trainer_error_tip.py` 3개(비-OOM
+RuntimeError/일반 Exception/OOM 각각 batch size 문구 포함 확인) 작성·통과.
+기존 `test_training_performance.py` 재실행 중
+`test_stop_mid_second_epoch_preserves_first_epoch_and_halts_before_third`
+실패 발견 — `git stash`로 변경 전 베이스라인에서도 동일하게 실패함을 확인해
+이번 변경과 무관한 기존 결함으로 판단, 되돌리지 않고 그대로 둠(추후 QA.md
+등록 필요, 이번 작업 범위 밖). 버전: 기능 추가이므로 MINOR. main
+`release.ini` 1.12.0→1.13.0, `docs/CHANGELOG.md`에 `[v1.13.0]` 추가,
+`scripts/generate_version_info.py` 검증 통과 후 커밋(`c4d223a`)·태그
+(`v1.13.0`). 동일 변경을 `D:\segmentation model-zone-analysis-tab`
+worktree(`feature/zone-analysis-tab`)에도 독립 반영 — zone은 `release.ini`가
+`zone-v1.13.1`(미출시 상태였으나 이전 Zone UI 라운드용, 이번 건과 무관한
+별개 기능이라 그대로 이어쓰지 않음)이었던 것을 `zone-v1.14.0`으로 MINOR
+범프, `docs/CHANGELOG.md`에 `[zone-v1.14.0]` 추가. 사용자가 완료 후 zone·
+main 모두 push를 이미 명시적으로 요청했으므로, 두 브랜치 커밋 완료 후 바로
+push 진행.
 ## 2026-11-02 — Zone 탭 레이아웃 미세조정 + 오버레이 토글 + 바깥쪽 클릭 선택해제
 
 사용자가 손으로 편집한 스크린샷 목업(두 "추론 실행" 버튼을 나란히 배치해
