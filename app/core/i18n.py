@@ -600,6 +600,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "r_step.step3":              "③ Contour 자동 검출",
         "r_step.step4":              "④ 마스크 보정",
         "r_step.step5":              "⑤ 셀별 결과 확인",
+        "r.btn_save_result_images":  "결과 이미지 저장",
+        "r.save_result_images_tip":  "녹이 검출된(면적>0) 이미지만 마스크·ROI·브러시 보정이 그려진 PNG로 폴더에 저장합니다.",
+        "r.save_result_dir_title":   "저장할 폴더 선택",
+        "r.save_result_none_title":  "저장할 이미지 없음",
+        "r.save_result_none_msg":    "녹이 검출된(면적>0) 이미지가 없습니다. 먼저 검출을 실행하세요. 녹이 검출된 이미지만 저장됩니다.",
+        "r.save_result_fail_title":  "저장 실패",
+        "r.save_result_fail_msg":    "{n}개 이미지를 저장하지 못했습니다(저장 성공 {saved}개). 폴더 쓰기 권한과 경로를 확인하세요.",
+        "r.save_result_done_title":  "저장 완료",
+        "r.save_result_done_msg":    "{n}개 이미지를 저장했습니다.",
     },
 
     "en": {
@@ -1197,6 +1206,15 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # ── Missing shortcut keys (English) ──────────────────────────────
         "sc.eraser_flood":     "Connected eraser",
         "sc.ok_toggle":        "Toggle OK (reviewed with no annotations)",
+        "r.btn_save_result_images":  "Save Result Images",
+        "r.save_result_images_tip":  "Saves only images with detected rust (area > 0) to a folder as PNG with the mask, ROI and brush corrections drawn.",
+        "r.save_result_dir_title":   "Select Destination Folder",
+        "r.save_result_none_title":  "No Images to Save",
+        "r.save_result_none_msg":    "No image with detected rust (area > 0) yet. Run detection first. Only images with detected rust are saved.",
+        "r.save_result_fail_title":  "Save Failed",
+        "r.save_result_fail_msg":    "Failed to save {n} image(s) ({saved} saved). Check folder write permission and path.",
+        "r.save_result_done_title":  "Save Complete",
+        "r.save_result_done_msg":    "Saved {n} image(s).",
     },
 }
 

@@ -7838,3 +7838,8 @@ exec()` 인스턴스 호출이라 정적 `QMessageBox.question()` 모킹만으�
 - 회귀: G1 18/18, G2 16/16, G5 14/14, g3b_bug065 5/5, G4 생성 동일. G3 7r·G3b R1~R3 FAIL은 옛 "편집 유지" 기대 → 새 규칙대로(기대 변경 항목). pytest 213 passed / 1 failed(기존 step_indicator, 잔여 a.zone.json 삭제), check_perf_equivalence fail 0, release.ini 1.19.1, generate_version_info 정상.
 - 신규: BUG-068(P3, 추론 중 배치 "영역 적용"과 사이드카 경합 — 고정 인터리빙으로 편집 되살아남 재현), BUG-069(P3, 다중 클래스 타겟 선택이 재추론·전환 뒤 첫 클래스로 — 기존 동작, CHANGELOG "타겟 클래스 유지" 서술과 불일치). BUG-065 Closed.
 - 못 한 것: 실제 창 육안, 실제 GPU 추론, installer.
+
+## 2026-12-01 — R부검사 결과 이미지 저장(7574172..e9fbbfe) 검증 (통과)
+- 신규 테스트 5/5 통과. 전체 pytest: 218 passed / 2 failed(test_zone_step_indicator = 7574172 기준에서도 동일 실패, test_zone_edit_toolbar = 테스트가 CWD에 남긴 a.zone.json 오염으로 기준에서도 재현, BUG-034류). 이번 변경 무관.
+- offscreen 실제 RAnalysisTab으로 실이미지(한글 파일명 포함)+ROI 검출 -> 버튼 클릭 -> 폴더 선택 monkeypatch: PNG 2장 저장, 완료/없음/실패 안내(ko/en) 확인, 취소 시 무동작. 버튼은 Excel 버튼 바로 아래. `py main.py` 12초 구동 크래시 없음.
+- 못 한 것: 실제 창 육안(offscreen은 폰트 없음), 실제 QFileDialog 조작. 테스트가 남긴 a.zone.json 은 그대로 둠.

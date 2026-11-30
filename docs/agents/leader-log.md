@@ -2146,3 +2146,9 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
   자동 병합(충돌 없음), 충돌 3개(`release.ini`, `leader-log.md`, `tests/test_training_performance.py`)는
   성능 작업과 무관. 결과를 decisions-needed에 기록, 반영 여부는 사용자 결정 대기 유지.
   ③ BUG-068 — 진행 안 함(Open 유지, roadmap에 표기).
+
+## 2026-12-01 — R부검사 탭 '결과 이미지 저장' 버튼 (feature/r-save-result-images)
+- 요청: R부검사 탭 우측 하단에 검출 결과 이미지 파일 저장 버튼. 옆 세션(perf/zone-postprocess-3) 충돌 회피 필수.
+- 흐름: brainstorming(전체 일괄 저장 채택) → 별도 워크트리 `segmentation model-r-save` → implementer(972d21e) → 코드 리뷰(Critical 없음, Important 3건) → implementer 수정(e9fbbfe) → verifier 통과.
+- 건드린 파일: r_analysis_tab.py, i18n.py(말미 추가), 테스트 1개. release.ini 미수정(옆 세션 작업 중).
+- 보류: 버전/CHANGELOG(옆 세션 종료 후), 동기 루프 UI 멈춤·덮어쓰기 확인·임계값 불일치(범위 밖), 에디션 브랜치 병합(사용자 결정 대기). push 안 함.

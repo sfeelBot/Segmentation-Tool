@@ -26,7 +26,7 @@ import numpy as np
 from PyQt6.QtCore import QEvent, QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QIcon, QImage, QImageReader, QPixmap
 from PyQt6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QListWidget,
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QListWidget,
     QListWidgetItem, QMessageBox, QProgressDialog, QPushButton, QSlider,
     QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QToolBar, QVBoxLayout,
     QWidget,
@@ -42,7 +42,7 @@ from app.widgets.brush_toolbar import BrushToolbar, TOOL_BRUSH, TOOL_ERASER, TOO
 from app.widgets.icons import icon as svg_icon
 from app.widgets.r_batch_result_dialog import RBatchResultDialog
 from app.widgets.r_cell_panel import RCellPanel
-from app.widgets.r_roi_canvas import RRoiCanvas
+from app.widgets.r_roi_canvas import _COLOR_MASK, _COLOR_ROI, RRoiCanvas
 from app.widgets.r_settings_panel import RSettingsPanel
 from app.widgets.r_step_indicator import RStepIndicator
 
@@ -77,6 +77,22 @@ def _bgr_to_qpixmap(img: np.ndarray) -> QPixmap:
     h, w = img.shape[:2]
     qimg = QImage(img.data, w, h, img.strides[0], QImage.Format.Format_BGR888)
     return QPixmap.fromImage(qimg.copy())
+
+
+def render_result_image(
+    img: np.ndarray, mask: np.ndarray, roi: tuple | None, mask_alpha: int,
+) -> np.ndarray:
+    """저장용 결과 그림(BGR) — 캔버스와 같은 색·투명도로 마스크를 얹고 ROI 사각형을 그린다."""
+    out = img.copy()
+    a = mask_alpha / 255
+    mask_bgr = np.array(_COLOR_MASK[2::-1], dtype=np.float32)
+    out[mask] = (img[mask] * (1 - a) + mask_bgr * a).round().astype(np.uint8)
+    if roi is not None:
+        x, y, w, h = (int(v) for v in roi[:4])
+        c = _COLOR_ROI
+        cv2.rectangle(out, (x, y), (x + w, y + h), (c.blue(), c.green(), c.red()),
+                      max(2, max(img.shape[:2]) // 500))
+    return out
 
 
 def _default_session() -> dict:
@@ -454,6 +470,11 @@ class RAnalysisTab(QWidget):
         btn_view_all = QPushButton(t("r.btn_view_all_excel"))
         btn_view_all.clicked.connect(self._on_view_all_results)
         layout.addWidget(btn_view_all)
+
+        btn_save_images = QPushButton(t("r.btn_save_result_images"))
+        btn_save_images.setToolTip(t("r.save_result_images_tip"))
+        btn_save_images.clicked.connect(self._on_save_result_images)
+        layout.addWidget(btn_save_images)
 
         right.setMinimumWidth(180)
         right.setMaximumWidth(280)
@@ -1057,6 +1078,67 @@ class RAnalysisTab(QWidget):
         for r, (name, area) in enumerate(images):
             self._cell_image_table.setItem(r, 0, QTableWidgetItem(name))
             self._cell_image_table.setItem(r, 1, QTableWidgetItem(str(area)))
+
+    def _save_result_images(self, out_dir: Path) -> tuple[int, int]:
+        """검출을 마친(면적>0 또는 현재 화면에 마스크가 있는) 모든 이미지를 {stem}.png로
+        저장하고 (저장 개수, 실패 개수)를 돌려준다. 같은 stem(대소문자 무시)은 _2, _3 … 접미로 덮어쓰기를 피한다."""
+        self._sync_canvas_state_to_data()
+        saved, failed, used = 0, 0, set()
+        for paths in self._cells.values():
+            for path in paths:
+                is_current = path == self._current_image_path
+                data = self._image_data(path)
+                if not is_current and not data.get("area", 0) > 0:
+                    continue
+                try:
+                    img = self._cv2_imread_cached(path)
+                    if img is None:
+                        continue
+                    if is_current:
+                        mask = self._canvas.effective_mask()
+                    else:
+                        mask = apply_edits(
+                            self._compute_detected_mask(path, img),
+                            data.get("manual_strokes", []), data.get("removed_blob_regions", []),
+                        )
+                    if mask is None or not mask.any():
+                        continue
+                    name, n = path.stem, 2
+                    while name.lower() in used:
+                        name, n = f"{path.stem}_{n}", n + 1
+                    used.add(name.lower())
+                    ok, buf = cv2.imencode(".png", render_result_image(
+                        img, mask, self._effective_roi(path), self._canvas.mask_opacity()))
+                    if ok:   # 한글 경로 대응(imread_unicode의 쓰기 짝)
+                        buf.tofile(str(out_dir / f"{name}.png"))
+                        saved += 1
+                    else:
+                        failed += 1
+                except Exception:
+                    failed += 1
+                    log.exception(f"R 분석 결과 이미지 저장 실패 — {path}")
+        return saved, failed
+
+    def _on_save_result_images(self) -> None:
+        out_dir = QFileDialog.getExistingDirectory(self, t("r.save_result_dir_title"))
+        if not out_dir:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            saved, failed = self._save_result_images(Path(out_dir))
+        finally:
+            QApplication.restoreOverrideCursor()
+        if failed:
+            QMessageBox.warning(
+                self, t("r.save_result_fail_title"), t("r.save_result_fail_msg").format(n=failed, saved=saved)
+            )
+            return
+        if saved == 0:
+            QMessageBox.information(self, t("r.save_result_none_title"), t("r.save_result_none_msg"))
+            return
+        QMessageBox.information(
+            self, t("r.save_result_done_title"), t("r.save_result_done_msg").format(n=saved)
+        )
 
     def _on_view_all_results(self) -> None:
         cells_payload = {cid: self._cell_rollup(cid) for cid in self._cells}
