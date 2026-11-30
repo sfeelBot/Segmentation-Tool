@@ -112,3 +112,29 @@ GPU 는 **연산 한계(compute-bound)**: batch 1/4/8 = 32/111/211ms(샘플당 �
 GPU 학습 스텝 하한은 NCHW fp16 기준 약 103 ms/batch. 앱 기본 epoch = 이미지 80장(학습) × 패치 50 ÷ batch 4 = 1000 batch 가정 시 103 ms × 1000 × 100 epoch ≈ 2.86h(학습 스텝만) → 검증·전송 포함 약 2.9h, 3h 목표는 여유가 거의 없다. 하이브리드 미채택이므로 이 하한은 유지된다. `cudnn.benchmark`·fused Adam 은 위 'GPU 더블체크' 표에서 이미 측정되어 효과 없음(재스파이크 불필요).
 
 스파이크 스크립트(gpu_hybrid.py)는 저장소에 보존하지 않았다(스크래치 전용); 재현은 위 변형 정의로 가능.
+
+### Task 5: CPU 연산 후보 (실제 attention_unet, fp32, batch 4, 512², 워밍업 2 + 6스텝, 후보별 프로세스, 2회 반복)
+
+머신: Ryzen 5 7500F, 물리 6코어 / 논리 12스레드. `torch.get_num_threads()` 기본값 = 6(물리 코어 수). 첫 스텝 loss 는 모든 후보가 기준(0.728616)과 rtol 1e-3 이내 일치(channels_last 는 상대오차 ~2e-6).
+
+| 후보 | 스레드 | s/step (rep1 / rep2) | 기준 대비 |
+|---|---|---|---|
+| (a) 기본 | 6 | 4.47 / 4.45 | - |
+| set_num_threads 6 | 6 | 4.46 / 4.46 | 0% |
+| set_num_threads 8 | 8 | 3.83 / 3.85 | -14% |
+| set_num_threads 10 | 10 | 3.48 / 3.48 | -22% |
+| set_num_threads 12 | 12 | 3.62 / 3.64 | -19% |
+| (c) channels_last | 6 | 3.55 / 3.52 | -21% |
+| channels_last + 6 | 6 | 3.53 / 3.49 | -21% |
+| channels_last + 8 | 8 | 2.82 / 2.82 | -37% |
+| channels_last + 10 | 10 | 2.54 / 2.54 | -43% |
+| **(d) channels_last + 12** | 12 | **2.50 / 2.41 (2.40)** | **-46%** |
+| interop_threads 1 | 6 | 4.46 / 4.46 | 0% |
+| mkldnn 끄기 | 6 | 8.20 / 8.18 | +83% (역효과) |
+| flush_denormal | 6 | 4.48 / 4.47 | 0% |
+
+**채택: (d) 논리 코어 전부 + channels_last** (`trainer._tune_cpu`, CPU 일 때만). 종단 재측정(`bench_training.py --device cpu --patches 2 --epochs 2`, 40 batch/epoch): 학습 시간 147~150s → 97.7~97.9s (3.7 → 2.44 s/batch, -34%; 스파이크의 -46%보다 작은 이유는 실제 루프의 메트릭·로깅·이미지 크기 등 부가 비용). 
+
+**24h 목표 영향(정직한 결론): 여전히 미달.** 앱 기본 epoch = 80장 × 50패치 ÷ 4 = 1000 batch 가정 시 2.44 s × 1000 × 100 epoch ≈ 68h(검증 포함 약 70h 내외) — 개선 전 약 103~110h. 24h 목표에는 아직 약 2.9배 부족하다. 남은 수단은 결과에 영향을 주는 방법(저정밀 bf16, 패치·해상도·모델 축소)뿐이며 사용자 결정 없이 적용하지 않는다.
+
+참고: OMP/KMP 환경변수는 torch import 이전에만 유효해 앱 내부(trainer)에서 적용 불가라 후보에서 제외했다.

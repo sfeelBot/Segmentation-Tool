@@ -1,6 +1,7 @@
 """QThread 기반 학습 루프 + TrainingConfig."""
 import json
 import math
+import os
 import queue
 import threading
 import time
@@ -26,6 +27,18 @@ log = get_logger(__name__)
 _TOTAL_TRAIN_CACHE_BYTES = 512 * 1024 * 1024
 _VAL_CACHE_BYTES = 64 * 1024 * 1024
 _BATCH_SIGNAL_INTERVAL_SECONDS = 0.1
+
+
+def _tune_cpu(model: nn.Module, device: torch.device) -> None:
+    """CPU 학습 속도 튜닝(결과 동일): 논리 코어 전부 사용 + channels_last. CUDA 에서는 아무것도 안 한다.
+
+    실측(attention_unet, batch 4, 512², 6코어/12스레드): 4.46s → 2.4~2.5s/step (-45%).
+    기본 스레드 수는 물리 코어 수(6)라 논리 코어(12)를 쓰도록 올리고, 모델을 channels_last 로 둔다.
+    """
+    if device.type != "cpu":
+        return
+    torch.set_num_threads(os.cpu_count() or torch.get_num_threads())
+    model.to(memory_format=torch.channels_last)
 
 
 def _prefetch(loader: Iterable, depth: int = 2) -> Iterator:
@@ -287,6 +300,7 @@ class TrainerWorker(QThread):
         _stage_t0 = time.perf_counter()
         try:
             model = self._model.to(device)
+            _tune_cpu(model, device)
         except Exception as e:
             log.exception("모델을 디바이스로 이동 실패")
             raise RuntimeError(
