@@ -157,3 +157,49 @@ def test_image_change_while_old_arrays_open_never_returns_stale(tmp_path):
         return
     assert rgb.shape == (50, 60, 3) and mask.shape == (50, 60)
     assert np.array_equal(rgb, new)
+
+
+def test_cache_version_bump_regenerates(tmp_path, monkeypatch):
+    img, ann = _make(tmp_path)
+    cdir = tmp_path / "c"
+    get_arrays(img, ann, _render_mask, cdir)
+    monkeypatch.setattr(image_cache, "CACHE_VERSION", image_cache.CACHE_VERSION + 1)
+    calls = []
+
+    def counting(*a):
+        calls.append(a)
+        return _render_mask(*a)
+
+    rgb, mask = get_arrays(img, ann, counting, cdir)
+    assert len(calls) == 1
+    assert np.array_equal(rgb, np.array(Image.open(img).convert("RGB")))
+    assert np.array_equal(mask, np.array(_render_mask(ann, 40, 30)))
+
+
+def test_low_disk_space_raises_and_leaves_no_files(tmp_path, monkeypatch):
+    img, ann = _make(tmp_path)
+    cdir = tmp_path / "c"
+    monkeypatch.setattr(image_cache.shutil, "disk_usage",
+                        lambda p: type("U", (), {"free": 1024})())
+    with pytest.raises(CacheUnavailable):
+        get_arrays(img, ann, _render_mask, cdir)
+    assert not list(cdir.iterdir())
+
+
+def test_disk_usage_oserror_is_cache_unavailable(tmp_path, monkeypatch):
+    img, ann = _make(tmp_path)
+
+    def boom(p):
+        raise OSError("x")
+
+    monkeypatch.setattr(image_cache.shutil, "disk_usage", boom)
+    with pytest.raises(CacheUnavailable):
+        get_arrays(img, ann, _render_mask, tmp_path / "c")
+
+
+def test_plenty_of_disk_space_works(tmp_path, monkeypatch):
+    img, ann = _make(tmp_path)
+    monkeypatch.setattr(image_cache.shutil, "disk_usage",
+                        lambda p: type("U", (), {"free": 10**15})())
+    rgb, _ = get_arrays(img, ann, _render_mask, tmp_path / "c")
+    assert rgb.shape == (30, 40, 3)

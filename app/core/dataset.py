@@ -293,6 +293,7 @@ def _extract_ann_centers(ann_path: Path) -> list[tuple[float, float]]:
     return centers
 
 
+# 렌더링 로직 변경 시 image_cache.CACHE_VERSION 을 올릴 것
 def _render_mask(ann_path: Path, w: int, h: int) -> Image.Image:
     mask = Image.new("L", (w, h), 0)
     draw = ImageDraw.Draw(mask)

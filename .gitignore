@@ -57,3 +57,4 @@ htmlcov/
 *.log
 perf.log
 sample_unet.py
+data/cache/
