@@ -60,6 +60,7 @@ from app.core.zone_metrics import (
     apply_edits, zone_blob_stats, ZoneBlobStat, scale_circles,
     max_blob_pixels_by_zone, drop_hidden,
 )
+from app.core import zone_metrics  # 테스트가 zone_metrics.apply_manual_strokes를 patch하려면 모듈 참조가 필요
 from app.core import zone_state_store as zstate
 from app.core.i18n import t
 from app.core.logger import get_logger
@@ -86,6 +87,8 @@ _PREVIEW_MAX_DIM = 2048
 _TARGET_CACHE_MAX = 20
 # BUG-040 후속: _preview_cache LRU 상한(썸네일 최대 2048x2048x3 ≈ 12.6MB/장 — _target_cache와 동일 패턴)
 _PREVIEW_CACHE_MAX = 20
+# 축소 원본(≤2048px RGB ≈ 12.6MB/장) 캐시 상한 — 웜 전환 시 20MP 재디코딩 회피
+_ORIG_SMALL_CACHE_MAX = 3
 # BUG-040 후속: _detected_ids_cache는 정수 리스트뿐이라 메모리 부담은 무시 가능하지만,
 # 상한 없는 캐시를 새로 들이지 않는다는 원칙(BUG-039)을 그대로 따른다.
 _DETECTED_IDS_CACHE_MAX = 20
@@ -269,14 +272,21 @@ class ZoneAnalysisTab(QWidget):
         self._target_cache: OrderedDict[Path, tuple[tuple, InferenceResult, np.ndarray, list]] = OrderedDict()
         # perf D3/D6/D15 1칸 캐시(메인 스레드 전용 — 워커에 넘기지 말 것). 키·무효화 규칙은
         # docs/specs/perf-2026-11-11-design.md 2.4절. 돌려주는 배열은 읽기 전용.
-        self._masks_cache: tuple | None = None        # (mask_key, class_map 참조, ai, final)
+        # perf 2026-11-30: 편집 마스크 소형 LRU — 키 (id(class_map), target, 삭제 id,
+        # removed_points, 획 id 튜플), 값 (class_map 참조, ai, final, 획 리스트 참조).
+        self._masks_cache: OrderedDict[tuple, tuple] = OrderedDict()
         self._labels_cache: tuple | None = None       # (mask_key, labels)
         self._blob_stats_cache: tuple | None = None   # ((mask_key, circles_key), [ZoneBlobStat])
         self._zones_cache: tuple | None = None        # ((circles_key, (h, w)), [Zone])
+        self._zone_areas: dict[int, int] = {}          # id(zone.mask) -> 면적, _zones_cache와 같은 수명
         # perf D4: 오버레이 색칠 레이어 / 축소 원본 / 최종 오버레이 1칸 캐시(2.4절)
         self._layer_cache: tuple | None = None        # (layer_key, class_map 참조, color_img, fg, (w, h))
-        self._orig_small_cache: tuple | None = None   # ((path, (w, h)), orig_np)
+        self._orig_small_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()   # (path, (w, h)) -> orig_np, 3칸 LRU
         self._overlay_cache: tuple | None = None      # ((layer_key, opacity), class_map 참조, QImage)
+        # perf 2026-12-01: 직전 합성 — 같은 축소 원본 객체·opacity면 바뀐 영역만 재합성(자체 비교로 무효화)
+        self._blend_state: engine.BlendState | None = None
+        # 보정용 축소 class_map 1칸 캐시 — (id(class_map), class_map 참조, 축소본). 읽기 전용으로만 쓴다.
+        self._small_class_map_cache: tuple[int, np.ndarray, np.ndarray] | None = None
         # BUG-040 후속: 원본 디코드(Image.open+convert)+썸네일(thumbnail) 결과를
         # Path 기준으로 캐시 — 신뢰도/threshold와 무관한 "이미지 자체" 캐시라
         # _target_cache(추론 파라미터 의존)와 별개로 둔다. 재추론해도 무효화되지
@@ -827,6 +837,13 @@ class ZoneAnalysisTab(QWidget):
                 with Image.open(str(path)) as im:
                     rgb_im = im.convert("RGB")
                     self._image_size = rgb_im.size   # (w, h)
+                    if self._last_result is not None:
+                        # 같은 디코딩으로 _resized_original 캐시도 채운다(20MP 재디코딩 제거).
+                        # thumbnail()은 in-place 변형이므로 원본에서 먼저 리사이즈한다.
+                        small_size = engine.overlay_size(self._last_result.class_map.shape)
+                        small = np.array(rgb_im.resize(small_size, Image.BILINEAR), dtype=np.uint8)
+                        small.setflags(write=False)
+                        self._put_orig_small((path, small_size), small)
                     rgb_im.thumbnail((_PREVIEW_MAX_DIM, _PREVIEW_MAX_DIM), Image.BILINEAR)
                     preview_rgb = np.array(rgb_im)
                 self._original_pixmap = _rgb_to_qpixmap(preview_rgb)
@@ -1205,6 +1222,7 @@ class ZoneAnalysisTab(QWidget):
                     min_pixel_size=min_pixel_size,
                     opacity=0.5,
                     classes=classes,
+                    build_overlay=False,   # 오버레이는 _show_overlay_state→_reblend_overlay가 채운다(20MP 재디코딩 회피)
                 )
                 # 타겟 클래스가 (재)선택될 때마다 블랍 라벨맵을 새로 계산한다 — 라벨
                 # id는 마스크에 종속적이라 클래스가 바뀌면 이전 삭제 이력은 무의미
@@ -1284,22 +1302,28 @@ class ZoneAnalysisTab(QWidget):
                 overlay_img = self._overlay_cache[2]   # 같은 입력 — 합성 생략
             else:
                 if self._layer_cache is None or self._layer_cache[0] != layer_key:
+                    cls_map = {c.class_id: c for c in classes}
                     if has_edit:
                         # 타겟 클래스 픽셀 = 최종 마스크 그대로. 삭제한 블랍(검출분·브러시분)과
                         # 수동 지우기는 배경(틴트 없음), 수동 그리기는 검출과 같은 타겟 색.
-                        corrected = class_map.copy()   # 사본 — 원본 class_map 변형 금지
+                        # 20MP 복사를 피하려 축소 도메인(축소본 캐시)에서 보정한다.
+                        sc = self._small_class_map_cache
+                        if sc is None or sc[0] != id(class_map) or sc[1] is not class_map:
+                            sc = (id(class_map), class_map, engine.downscale_class_map(class_map))
+                            self._small_class_map_cache = sc
+                        small = sc[2]
+                        corrected = small.copy()   # 사본 — 캐시된 축소본·원본 class_map 변형 금지
                         corrected[corrected == self._target_class_id] = 0
-                        corrected[final_mask] = self._target_class_id
+                        corrected[engine.downscale_mask(final_mask, small.shape)] = self._target_class_id
+                        color_img, fg = engine.colorize_work_map(corrected, cls_map)
+                        size = (corrected.shape[1], corrected.shape[0])
                     else:
-                        corrected = class_map
-                    _, color_img, fg, size = engine._colorize_layer(
-                        corrected, {c.class_id: c for c in classes},
-                    )
+                        _, color_img, fg, size = engine._colorize_layer(class_map, cls_map)
                     self._layer_cache = (layer_key, class_map, color_img, fg, size)
                 _, _, color_img, fg, (w, h) = self._layer_cache
-                overlay_img = engine._blend(
+                overlay_img, self._blend_state = engine.blend_incremental(
                     self._resized_original(self._image_path, (w, h)), color_img, fg,
-                    self._overlay_opacity, w, h,
+                    self._overlay_opacity, w, h, self._blend_state,
                 )
                 self._overlay_cache = (full_key, class_map, overlay_img)
             self._last_result.overlay_image = overlay_img
@@ -1311,11 +1335,21 @@ class ZoneAnalysisTab(QWidget):
         """`reblend`/`colorize_class_map`과 같은 축소 원본(RGB, BILINEAR) — (경로, 크기) 1칸
         캐시(perf D4). `_preview_cache`(thumbnail)는 픽셀이 달라 재사용하지 않는다."""
         key = (path, size)
-        if self._orig_small_cache is None or self._orig_small_cache[0] != key:
-            arr = np.array(Image.open(str(path)).convert("RGB").resize(size, Image.BILINEAR), dtype=np.uint8)
+        arr = self._orig_small_cache.get(key)
+        if arr is None:
+            with Image.open(str(path)) as im:
+                arr = np.array(im.convert("RGB").resize(size, Image.BILINEAR), dtype=np.uint8)
             arr.setflags(write=False)
-            self._orig_small_cache = (key, arr)
-        return self._orig_small_cache[1]
+            self._put_orig_small(key, arr)
+        else:
+            self._orig_small_cache.move_to_end(key)
+        return arr
+
+    def _put_orig_small(self, key: tuple, arr: np.ndarray) -> None:
+        self._orig_small_cache[key] = arr
+        self._orig_small_cache.move_to_end(key)
+        if len(self._orig_small_cache) > _ORIG_SMALL_CACHE_MAX:
+            self._orig_small_cache.popitem(last=False)
 
     def _on_overlay_opacity_changed(self, value: int) -> None:
         self._lbl_overlay_opacity_pct.setText(f"{value}%")
@@ -1356,16 +1390,43 @@ class ZoneAnalysisTab(QWidget):
         "전체 결과 보기"의 `_compute_zone_rows()`와 같은 함수(zone-v1.18.0)."""
         if self._last_result is None or self._target_class_id is None:
             return None, None
-        key = self._mask_key()
-        cached = self._masks_cache
-        if cached is not None and cached[0] == key:
-            return cached[2], cached[3]
+        # perf 2026-11-30: 최대 4항목 LRU(Undo 적중) + 획 접두 일치 시 새 획만 증분 적용.
+        # 값에 class_map·획 리스트 참조를 쥐어 id() 재사용으로 키가 우연히 같아지는 것을 막는다.
         class_map = self._last_result.class_map
-        ai_mask, final_mask = self._canvas.edited_masks(class_map == self._target_class_id)
+        strokes = self._canvas.manual_strokes()
+        points = tuple(tuple(p) for p in self._canvas.removed_points())
+        base = (id(class_map), self._target_class_id,
+                frozenset(self._canvas.removed_blob_ids()), points)
+        stroke_ids = tuple(id(s) for s in strokes)
+        key = (*base, stroke_ids)
+        cache = self._masks_cache
+        hit = cache.get(key)
+        if hit is not None:
+            cache.move_to_end(key)
+            return hit[1], hit[2]
+        # 증분 조건: 획 외 상태가 같고 캐시 획이 현재의 엄격한 접두. removed_points의 n이
+        # 접두 길이 이하여야 apply_edits의 flood fill 순서와 같다(아니면 전체 경로).
+        prefix = None
+        for k, v in cache.items():
+            n = len(k[4])
+            if (k[:4] == base and n < len(stroke_ids) and k[4] == stroke_ids[:n]
+                    and all(int(p[2]) <= n for p in points)
+                    and (prefix is None or n > len(prefix[0][4]))):
+                prefix = (k, v)
+        if prefix is not None:
+            ai_mask = prefix[1][1]
+            final_mask = zone_metrics.apply_manual_strokes(
+                prefix[1][2], strokes[len(prefix[0][4]):])
+        else:
+            ai_mask, final_mask = self._canvas.edited_masks(class_map == self._target_class_id)
         ai_mask.setflags(write=False)
         final_mask.setflags(write=False)
-        # class_map 참조를 쥐어 id() 재사용으로 키가 우연히 같아지는 것을 막는다.
-        self._masks_cache = (key, class_map, ai_mask, final_mask)
+        # class_map이 바뀐 항목은 다시 적중할 수 없다(set_blob_data가 편집을 리셋) — 대형 배열을 붙들지 않게 비운다.
+        for k in [k for k, v in cache.items() if v[0] is not class_map]:
+            del cache[k]
+        cache[key] = (class_map, ai_mask, final_mask, strokes)
+        while len(cache) > 4:
+            cache.popitem(last=False)
         return ai_mask, final_mask
 
     def _mask_key(self) -> tuple:
@@ -1399,7 +1460,15 @@ class ZoneAnalysisTab(QWidget):
             for z in zones:
                 z.mask.setflags(write=False)
             self._zones_cache = (key, zones)
+            self._zone_areas = {}
         return list(self._zones_cache[1])
+
+    def _zone_area(self, zone: Zone) -> int:
+        """존 마스크 면적(20MP count_nonzero) — 존 객체와 같은 수명으로 캐시(`_zones_for`가 재구성 시 비움)."""
+        key = id(zone.mask)
+        if key not in self._zone_areas:
+            self._zone_areas[key] = int(np.count_nonzero(zone.mask))
+        return self._zone_areas[key]
 
     def _current_target_mask(self) -> np.ndarray | None:
         return self._ai_and_final_masks()[1]
@@ -1487,7 +1556,7 @@ class ZoneAnalysisTab(QWidget):
         if zones is None:
             return []
         target_mask = self._current_target_mask()
-        return [(zone.name, zone_stats(zone.mask, target_mask)) for zone in zones]
+        return [(zone.name, zone_stats(zone.mask, target_mask, self._zone_area(zone))) for zone in zones]
 
     def _compute_zone_blob_rows(self, zones: list[Zone] | None = None) -> list[tuple[str, ZoneBlobStat]]:
         """R3 — 단일 이미지 Excel 내보내기용 (이미지파일명, ZoneBlobStat) 목록."""

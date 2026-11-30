@@ -56,7 +56,7 @@ def test_reblend_overlay_applies_manual_corrections_to_class_map_copy() -> None:
         tab._canvas._manual_strokes.append((True, [(8.0, 8.0, 1.0)]))
 
         captured = {}
-        real_layer = zone_tab_module.engine._colorize_layer
+        real_layer = zone_tab_module.engine.colorize_work_map
 
         # perf D4(2026-11-12): 합성이 색칠 레이어(_colorize_layer) + 블렌드로 나뉘었다 —
         # 보정 class_map은 _colorize_layer로 전달된다. 원본 이미지 파일은 없으므로 축소
@@ -65,12 +65,12 @@ def test_reblend_overlay_applies_manual_corrections_to_class_map_copy() -> None:
             captured["class_map"] = cls_map.copy()
             return real_layer(cls_map, color_map)
 
-        zone_tab_module.engine._colorize_layer = _fake_layer
+        zone_tab_module.engine.colorize_work_map = _fake_layer
         tab._resized_original = lambda path, size: np.zeros((size[1], size[0], 3), np.uint8)
         try:
             tab._reblend_overlay()
         finally:
-            zone_tab_module.engine._colorize_layer = real_layer
+            zone_tab_module.engine.colorize_work_map = real_layer
 
         assert "class_map" in captured, "target_class_id가 설정된 경우 보정 class_map으로 색칠해야 함"
         corrected = captured["class_map"]
