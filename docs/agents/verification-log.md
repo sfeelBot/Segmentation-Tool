@@ -3883,3 +3883,13 @@ P0 성능 개선 파일 unchanged 확인, view_transform 추출은 순수 1:1 �
   수정하는 범위였으므로 모델/라벨링/추론 탭의 실제 UI는 별도로 조작하지 않음(라벨링 데이터는
   계약에 맞는 JSON을 스크립트로 직접 생성해 학습 가능 상태만 준비) — 해당 탭 코드가 이번
   변경에 포함되지 않아 범위 밖으로 판단.
+
+---
+
+## 2026-12-01 — 학습 속도 개선 v1.13.4 검증 (perf/training-speed-20261130, HEAD 3117b67)
+- 상태: 통과(PASS). 신규 버그 없음 — QA.md 등록 없음.
+- pytest(--ignore=test_github_issue_23): 163 passed; test_github_issue_23.py 단독: 9 passed.
+- 오프스크린 main.py(ProjectStartDialog.exec·QMessageBox.question 스텁) 기동: 탭 4개(라벨링/학습/추론/모델), 예외 0, 정상 종료.
+- 학습 탭 골든 패스(TrainingTab 큐 → 실제 QThread TrainerWorker, CPU, simple_unet 프리셋, 이미지 5장·클래스 2개): cache/ 15개 생성, epoch_done·checkpoint_saved 시그널, *_epoch_*.pt/*_best.pt/training_metrics.json, epoch2~ data=0.00~0.01s, 2회 연속 학습·Stop 경로 정상, 스레드 수 전후 동일.
+- 라벨 수정 후 새 마스크 반영, 캐시 삭제 재생성, cache 경로에 파일 둔 경우 레거시 폴백, 추론(strict 로드), export에 cache 미포함, 버전/CHANGELOG/수치 정합 확인.
+- 한계: 실제 화면 마우스 조작/GPU 학습 실행은 미수행(CPU 오프스크린).
