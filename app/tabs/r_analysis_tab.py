@@ -1079,11 +1079,11 @@ class RAnalysisTab(QWidget):
             self._cell_image_table.setItem(r, 0, QTableWidgetItem(name))
             self._cell_image_table.setItem(r, 1, QTableWidgetItem(str(area)))
 
-    def _save_result_images(self, out_dir: Path) -> int:
+    def _save_result_images(self, out_dir: Path) -> tuple[int, int]:
         """검출을 마친(면적>0 또는 현재 화면에 마스크가 있는) 모든 이미지를 {stem}.png로
-        저장하고 저장 개수를 돌려준다. 같은 stem은 _2, _3 … 접미로 덮어쓰기를 피한다."""
+        저장하고 (저장 개수, 실패 개수)를 돌려준다. 같은 stem(대소문자 무시)은 _2, _3 … 접미로 덮어쓰기를 피한다."""
         self._sync_canvas_state_to_data()
-        saved, used = 0, set()
+        saved, failed, used = 0, 0, set()
         for paths in self._cells.values():
             for path in paths:
                 is_current = path == self._current_image_path
@@ -1104,17 +1104,20 @@ class RAnalysisTab(QWidget):
                     if mask is None or not mask.any():
                         continue
                     name, n = path.stem, 2
-                    while name in used:
+                    while name.lower() in used:
                         name, n = f"{path.stem}_{n}", n + 1
-                    used.add(name)
+                    used.add(name.lower())
                     ok, buf = cv2.imencode(".png", render_result_image(
                         img, mask, self._effective_roi(path), self._canvas.mask_opacity()))
                     if ok:   # 한글 경로 대응(imread_unicode의 쓰기 짝)
                         buf.tofile(str(out_dir / f"{name}.png"))
                         saved += 1
+                    else:
+                        failed += 1
                 except Exception:
+                    failed += 1
                     log.exception(f"R 분석 결과 이미지 저장 실패 — {path}")
-        return saved
+        return saved, failed
 
     def _on_save_result_images(self) -> None:
         out_dir = QFileDialog.getExistingDirectory(self, t("r.save_result_dir_title"))
@@ -1122,9 +1125,14 @@ class RAnalysisTab(QWidget):
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            saved = self._save_result_images(Path(out_dir))
+            saved, failed = self._save_result_images(Path(out_dir))
         finally:
             QApplication.restoreOverrideCursor()
+        if failed:
+            QMessageBox.warning(
+                self, t("r.save_result_fail_title"), t("r.save_result_fail_msg").format(n=failed, saved=saved)
+            )
+            return
         if saved == 0:
             QMessageBox.information(self, t("r.save_result_none_title"), t("r.save_result_none_msg"))
             return

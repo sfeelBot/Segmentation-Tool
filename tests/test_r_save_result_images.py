@@ -41,7 +41,7 @@ def test_saves_detected_images_with_overlay_and_dedups_stem(tmp_path):
     tab, *_ = _tab(tmp_path / "src")
     out = tmp_path / "out"
     out.mkdir()
-    assert tab._save_result_images(out) == 2
+    assert tab._save_result_images(out) == (2, 0)
     assert sorted(p.name for p in out.iterdir()) == ["a.png", "a_2.png"]
     img = _read(out / "a.png")
     assert img[50, 50, 1] > 50                      # 브러시 보정 마스크(초록) 반영
@@ -69,5 +69,26 @@ def test_nothing_detected_saves_zero(tmp_path):
     tab._image_data_map.clear()
     out = tmp_path / "out"
     out.mkdir()
-    assert tab._save_result_images(out) == 0
+    assert tab._save_result_images(out) == (0, 0)
     assert list(out.iterdir()) == []
+
+
+def test_case_insensitive_stem_dedup(tmp_path):
+    src = tmp_path / "src"
+    upper, lower = src / "A.png", src / "sub" / "a.png"
+    for p in (upper, lower):
+        _write(p)
+    tab = RAnalysisTab()
+    tab._cells = {"c1": [upper], "c2": [lower]}
+    stroke = [(True, [(50.0, 50.0, 10.0)])]
+    for p in (upper, lower):
+        tab._image_data(p).update(manual_strokes=stroke, area=300)
+    out = tmp_path / "out"
+    out.mkdir()
+    assert tab._save_result_images(out) == (2, 0)
+    assert sorted(p.name.lower() for p in out.iterdir()) == ["a.png", "a_2.png"]
+
+
+def test_write_failure_is_counted(tmp_path):
+    tab, *_ = _tab(tmp_path / "src")
+    assert tab._save_result_images(tmp_path / "missing_dir") == (0, 2)
