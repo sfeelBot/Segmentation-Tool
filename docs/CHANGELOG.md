@@ -5,6 +5,25 @@ main 형식: `[vX.Y.Z] YYYY-MM-DD`, zone 형식: `[zone-vX.Y.Z] YYYY-MM-DD`.
 
 ---
 
+## [zone-v1.19.3] 2026-11-30
+
+사용자 요청: Zone 탭 후처리 지연 개선 2차(설계: `docs/superpowers/specs/2026-11-30-zone-postprocess-perf-round2-design.md`).
+**동작은 바뀌지 않는다** — 오버레이 픽셀·존 비율·블랍 통계·엑셀 값·사이드카 형식은 이전과 같다(동등성 테스트로 확인).
+
+### 성능 개선
+- `zone_blob_stats`/`compute_blob_labels`를 마스크 bbox 크롭으로 계산(20MP 전체 `confidence_map` float64 변환 제거).
+- `colorize_work_map`을 룩업 테이블로 변경(값이 0~255 밖이면 기존 경로 폴백).
+- `_orig_small_cache`를 3칸 LRU로 변경 — 웜 이미지 전환에서 재디코딩과 `refilter` 재실행이 없다.
+- threshold 변경 시 연결요소·블랍별 평균 신뢰도를 (raw_class_map, confidence_map) 단위로 캐시하고 거부 블랍만 재판정.
+- 정정: 설계 단계의 "`set_state()` 이중 recompute" 가설은 틀렸다(실제 recompute는 1회뿐). 회귀 테스트만 추가했다.
+
+### 측정 (20MP 합성 이미지, 블랍 200개, 중앙값 ms, 1차 후 → 2차 후)
+브러시 한 획 188 / 190 → 130 / 133, 지우개 203 → 125, 블랍 삭제 클릭 229~293 → 151~202, Undo(획 30개 누적) 194 → 128,
+threshold(캐시 미스) 710 → 254, 이미지 전환 콜드 960 → 780, 웜 407 → 185. 모든 항목이 1차보다 빠르다.
+설계 목표(편집 ≤100, threshold ≤300, 전환 ≤800 / ≤150) 중 threshold·콜드 전환은 달성, 편집·웜 전환은 미달.
+
+---
+
 ## [zone-v1.19.2] 2026-11-30
 
 사용자 요청: Zone 탭 후처리(추론 결과 수정) 지연 개선 — 20MP 이미지에서 브러시·지우개·블랍 삭제·Undo·
