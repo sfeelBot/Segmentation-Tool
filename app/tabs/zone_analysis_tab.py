@@ -60,7 +60,7 @@ from app.core.zone_metrics import (
     apply_edits, zone_blob_stats, ZoneBlobStat, scale_circles,
     max_blob_pixels_by_zone, drop_hidden,
 )
-from app.core import zone_metrics
+from app.core import zone_metrics  # 테스트가 zone_metrics.apply_manual_strokes를 patch하려면 모듈 참조가 필요
 from app.core import zone_state_store as zstate
 from app.core.i18n import t
 from app.core.logger import get_logger
@@ -1406,6 +1406,9 @@ class ZoneAnalysisTab(QWidget):
             ai_mask, final_mask = self._canvas.edited_masks(class_map == self._target_class_id)
         ai_mask.setflags(write=False)
         final_mask.setflags(write=False)
+        # class_map이 바뀐 항목은 다시 적중할 수 없다(set_blob_data가 편집을 리셋) — 대형 배열을 붙들지 않게 비운다.
+        for k in [k for k, v in cache.items() if v[0] is not class_map]:
+            del cache[k]
         cache[key] = (class_map, ai_mask, final_mask, strokes)
         while len(cache) > 4:
             cache.popitem(last=False)

@@ -78,6 +78,6 @@
 ### 미달 원인 추정 (프로파일 근거, 추가 최적화는 하지 않음)
 - 편집 한 번(약 190ms)의 남은 비용: `_recompute_zones` 안의 `zone_blob_stats` 약 56~65ms(이번 범위에서 제외했던 항목), 오버레이 `colorize_work_map` 약 50ms + `astype` 약 37ms + `_blend` 약 35ms(2048px 축소 도메인이어도 int64→uint8 변환·색칠이 남음), 캔버스 repaint 약 55ms(40회 호출). 설계 3항의 예고대로 `zone_blob_stats` 개선이 다음 후보다.
 - threshold: `refilter` 안 `_compute_blobs_and_filter` 약 340ms(`np.unique` 약 110ms, 자체 시간 약 136ms, `connectedComponentsWithStats`)가 지배적이다. 이번 묶음은 디코딩·중복 합성만 줄였고 블랍 검출 자체는 건드리지 않았다. 이어서 오버레이 재합성이 2회(약 118ms) 남아 있다.
-- 이미지 전환 웜: 웜 프로파일에서도 `_setup_target_classes → _on_target_changed → refilter`(약 384ms)가 실행됐다. 벤치의 웜 시나리오에서 `refilter` 경로가 여전히 타고 있는 것으로 보이며(캐시 키 불일치 가능성 — 확인하지 못함), 이 경로가 남은 원인으로 추정된다.
+- 이미지 전환 웜: 407ms 웜 행에는 `refilter`가 없다(프로파일한 웜 루프가 threshold 변경 직후 `_target_cache`를 비운 뒤 돌았기 때문에 그 경로가 보였을 뿐이다). 남은 원인은 추정(미검증): (1) 1칸짜리 `_orig_small_cache` — 프리뷰 캐시가 적중하면 eager 채움을 건너뛰어 `_resized_original`이 20MP 원본을 다시 디코딩한다, (2) 의도적으로 제외한 명세 2.4 — `set_blob_data`가 `_edit_rev`를 올려 마스크·레이어·오버레이 캐시를 무효화한다.
 - 이미지 전환 시 첫 결과 보유 이미지는 오버레이 크기 원본을 같은 디코드에서 즉시(eager) 리사이즈한다.
 - 20MP 합성·타원 블랍 기준이라 실제 녹 이미지에서는 다를 수 있다(설계 "열린 위험" 그대로).

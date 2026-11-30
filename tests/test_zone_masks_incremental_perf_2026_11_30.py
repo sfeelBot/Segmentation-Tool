@@ -156,3 +156,31 @@ def test_incremental_skips_replay(tmp_path: Path) -> None:
         assert lengths == [1], lengths   # 5획 전체가 아니라 새 획 1개만 재생
     finally:
         tab.close()
+
+
+def test_lru_drops_orphan_class_map_entries(tmp_path: Path) -> None:
+    """threshold/타겟 변경으로 class_map이 바뀌면 이전 class_map 항목은 적중할 수 없으므로 비운다."""
+    tab = _make_tab(tmp_path)
+    try:
+        rng = np.random.default_rng(5)
+        for _ in range(3):
+            _commit(tab, _stroke(rng))
+            tab._ai_and_final_masks()
+            old = tab._last_result
+            tab._last_result = InferenceResult(
+                class_map=old.class_map.copy(), raw_class_map=old.raw_class_map,
+                confidence_map=old.confidence_map, overlay_image=old.overlay_image,
+                class_stats=[], blobs=[])
+            tab._canvas.undo()   # 새 class_map은 편집 없는 상태에서 시작
+            tab._ai_and_final_masks()
+            cur = tab._last_result.class_map
+            assert all(v[0] is cur for v in tab._masks_cache.values())
+        # 현재 class_map에서 증분·Undo 적중은 여전히 동작
+        for _ in range(3):
+            _commit(tab, _stroke(rng))
+            _assert_equal_full(tab)
+        tab._canvas.undo()
+        _assert_equal_full(tab)
+        assert len(tab._masks_cache) >= 3
+    finally:
+        tab.close()
