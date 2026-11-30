@@ -920,6 +920,96 @@ Main 기준: v1.8.0 + 19 commits (09933fd)
 
 ---
 
+## [v1.13.3] 2026-11-06
+
+GitHub issue #41: "학습 취소 에러 발생" — `app/widgets/icons.py`의 아이콘 로더가
+SVG 파일이 없으면(설치본 패키징 결함, 바이러스 백신 격리 등) `FileNotFoundError`를
+그대로 던져 학습 취소 시 진행 다이얼로그(`training_progress_dialog.py`)가
+크래시했다.
+
+### 수정
+- `icons.pixmap()`이 아이콘 파일을 못 읽으면(`OSError`) 예외 대신 빈 투명
+  아이콘으로 대체하고 경고 로그를 남기도록 변경 — `icon()`/`pixmap()`은
+  앱 전역에서 공유하는 단일 진입점이라, 어떤 아이콘이 누락돼도 같은 방식으로
+  방어됨.
+- `tests/test_icons.py` 추가 — 존재하지 않는 아이콘 이름으로 `pixmap()`/`icon()`을
+  호출해도 예외 없이 빈 아이콘을 반환하는지 확인.
+
+---
+
+## [v1.13.2] 2026-11-05
+
+사용자 요청: "상/하부분석 탭에서 체크포인트 새로 열기하면 기존 모델을 사용하는데도
+로드 실패 — Attention U-Net 프리셋 로드 실패" 조사·수정.
+
+### 수정
+- **근본 원인**: 프리셋 모델(Attention U-Net 등)을 재구성하는 경로
+  (`app/core/model_loader.py`의 `load_from_code()`)가 생성자를 항상 `cls()`
+  (인자 없음)로 호출해, 프리셋이 공통으로 쓰는 `num_classes: int = 2` 기본값에
+  영원히 고정됐다. 학습 작업(`app/tabs/training_tab.py`
+  `_resolve_model_for_job()`, `app/widgets/auto_label_dialog.py`
+  `_start_quick_train()`)도 실제 라벨 클래스 수(`len(load_classes())`)를
+  전달하지 않아, 프로젝트가 2개보다 많은 클래스를 쓰면 모델 출력 채널이
+  실제 라벨과 어긋난 채로 학습·저장됐다. 체크포인트 재선택 시
+  (`load_model_from_ckpt()`)엔 이 어긋난 아키텍처를 다시 그대로 재구성하거나,
+  이후 실제 추론에서 `load_state_dict(strict=False)`가 head 레이어
+  shape mismatch로 예외를 던져 "로드 실패"로 보였다.
+- `load_from_code(code, num_classes=...)` — num_classes가 주어지면
+  `cls(num_classes=...)`로 생성자에 전달(생성자가 받지 않는 커스텀 코드는
+  `TypeError`를 잡아 인자 없이 재시도, 하위 호환 유지).
+- `trainer.py` 체크포인트의 `config`에 `num_classes` 저장 — 재오픈 시 "지금"의
+  프로젝트 클래스 수가 아니라 "그 체크포인트가 실제로 학습된" 클래스 수를
+  쓰도록 해, 학습 이후 클래스 목록이 바뀌어도 어긋나지 않게 함.
+  `num_classes`가 없는 구 체크포인트는 현재 프로젝트 클래스 수로 추정(완전한
+  보장은 아니지만 하드코딩된 2보다 낫음).
+- `load_model_from_ckpt()`가 실패를 조용히 삼키지 않고 `log.error`/
+  `log.exception`으로 실제 원인을 남기도록 — 재발 시 로그로 바로 원인 파악
+  가능.
+- `_resolve_model_for_job()`/`_start_quick_train()`에 실제 num_classes 전달.
+
+### 추가
+- `tests/test_preset_num_classes.py` — 프리셋 생성자에 num_classes가
+  전달되는지, 생성자가 그 인자를 안 받는 커스텀 코드는 안전하게 폴백하는지,
+  체크포인트의 저장된/누락된 num_classes 각각에 대해 `load_model_from_ckpt`가
+  올바른 출력 채널 수로 재구성하는지 5개 테스트로 확인.
+
+## [v1.13.1] 2026-11-03
+
+사용자 요청: "버그 수정 요청" — 직전 라운드(`v1.13.0`) 작업 중 발견해 보고한
+`test_stop_mid_second_epoch_preserves_first_epoch_and_halts_before_third`
+실패 조사·수정.
+
+### 수정
+- `tests/test_training_performance.py` — 근본 원인은 프로덕션 코드가 아니라
+  **낡은 테스트**였음. `app/core/trainer.py`의 `TrainerWorker._train()`은
+  커밋 `0be9c31`(학습 중지 응답성 개선, 2026-10-28)에서 "이전 epoch
+  체크포인트가 이미 있는 상태에서 중지 요청이 오면 그 epoch의
+  validation/checkpoint 저장을 건너뛰고 즉시 종료"하도록 의도적으로
+  동작이 바뀌었는데, 더 이전(BUG-026, `73c6f32`) 커밋에서 작성된 이 테스트는
+  갱신되지 않아 옛 동작(2번째 부분 epoch도 저장)을 기대하고 있었음.
+  실제 동작(forward 호출 5회, `epoch_0001.pt`만 저장, history는 `[1]`만)에
+  맞춰 테스트의 기대값·주석·docstring을 갱신. 프로덕션 코드(`trainer.py`)는
+  변경 없음 — `0be9c31`의 의도된 동작이 그대로 맞음을 재확인.
+
+## [v1.13.0] 2026-11-03
+
+사용자 요청: 체크포인트 주기 고정 + 학습 오류 시 batch size 조절 안내.
+
+### 변경
+- `app/widgets/config_form.py` — `_ckpt_every` 스핀박스를 `1`로 고정하고
+  `setEnabled(False)` 처리(더 이상 사용자가 조절 불가, 매 epoch마다 체크포인트
+  저장). 툴팁으로 고정 이유 안내(`cfg.ckpt_every_fixed_tip`).
+- `app/core/trainer.py` — `TrainerWorker.run()`의 비-OOM `RuntimeError`/일반
+  `Exception` 처리 경로에 `_with_batch_size_tip()` 헬퍼로 batch size 축소 안내
+  문구를 추가 emit(`training_error` 시그널 → 기존 `QMessageBox.critical` 팝업에
+  그대로 노출). OOM 전용 경로(`format_oom_help`)는 기존 안내에 이미 batch size
+  문구가 있어 변경 없음.
+- `app/core/i18n.py` — `cfg.ckpt_every_fixed_tip` ko/en 신규.
+
+### 추가
+- `tests/test_trainer_error_tip.py` — 비-OOM RuntimeError/일반 Exception/OOM
+  3가지 경로 모두 batch size 안내 문구가 포함되는지 확인하는 회귀 테스트.
+
 ## [v1.12.0] 2026-10-28
 
 사용자 요청: 학습 진행 다이얼로그의 "멈춘 것처럼 보이는" 준비 구간(디바이스 선택
