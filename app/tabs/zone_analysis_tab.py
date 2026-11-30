@@ -308,6 +308,9 @@ class ZoneAnalysisTab(QWidget):
         self._batch_errors: set[Path] = set()   # 완료 메시지의 성공 건수 계산용(완료-오류)
         self._detected_ids: list[int] = []   # raw_class_map의 배경(0) 제외 고유 클래스 id
         self._target_class_id: int | None = None   # 현재 선택된 타겟(녹) 클래스 id
+        # BUG-070: 이미지별 마지막 타겟 클래스 id(세션 메모리) — 재방문 시 콤보를 복원해
+        # 사이드카 편집이 다른 클래스 마스크에 적용되지 않게 한다. _results와 같은 수명.
+        self._target_choice: dict[Path, int] = {}
         self._target_classes: list[ClassDef] | None = None   # 일괄 처리(3b)에서 고정 재사용
         self._image_size: tuple[int, int] = (0, 0)   # (w, h) — 원본 이미지 픽셀 크기
         self._threshold_timer = QTimer(self)
@@ -797,6 +800,7 @@ class ZoneAnalysisTab(QWidget):
         for p in removed:
             self._results.pop(p, None)
             self._target_cache.pop(p, None)
+            self._target_choice.pop(p, None)
             self._preview_cache.pop(p, None)
             self._detected_ids_cache.pop(p, None)
         if self._image_path in removed:
@@ -1061,6 +1065,7 @@ class ZoneAnalysisTab(QWidget):
         for p in paths:
             self._results.pop(p, None)
             self._target_cache.pop(p, None)   # R-PERF-1: 재추론 대상은 이전 캐시가 무의미
+            self._target_choice.pop(p, None)   # BUG-070: 재추론하면 기존처럼 첫 클래스부터
             self._detected_ids_cache.pop(p, None)   # BUG-040 후속: raw_class_map 의존 — 재추론 시 무효화
         self._btn_view_all.setEnabled(bool(self._results))
         self._btn_run.setEnabled(False)
@@ -1178,6 +1183,8 @@ class ZoneAnalysisTab(QWidget):
             self._target_combo.clear()
             for i, cid in enumerate(ids):
                 self._target_combo.addItem(f"class_{i + 1} (id={cid})", cid)
+            prev = self._target_combo.findData(self._target_choice.get(self._image_path))
+            self._target_combo.setCurrentIndex(max(prev, 0))   # BUG-070: 이 이미지의 마지막 타겟 복원
             self._target_combo.blockSignals(False)
             self._target_combo.show()
             self._lbl_target_info.setText(t("zone.class_detected_multi").format(n=len(ids)))
@@ -1238,6 +1245,8 @@ class ZoneAnalysisTab(QWidget):
                     self._target_cache.popitem(last=False)   # BUG-039: 가장 오래된 항목 제거
             self._last_result = result
             self._target_class_id = cid
+            if self._image_path is not None:
+                self._target_choice[self._image_path] = cid
             # set_blob_data()가 removed_blob_ids/manual_strokes를 리셋한 *다음*에
             # 재합성해야 _ai_and_final_masks()가 이전 타겟의 stale 보정을 섞어
             # 쓰지 않는다(set_blob_data가 먼저였다면 reblend가 옛 보정을 반영할 수 있음).
