@@ -123,3 +123,37 @@ def test_clear_cache_removes_files(tmp_path):
     get_arrays(img, ann, _render_mask, cdir)
     assert clear_cache(cdir) > 0
     assert not list(cdir.glob("*.npy"))
+
+
+def _bump_mtime(p: Path) -> None:
+    st = p.stat()
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+
+
+def test_annotation_edit_while_old_arrays_open_never_returns_stale(tmp_path):
+    img, ann = _make(tmp_path, cid=1)
+    cdir = tmp_path / "c"
+    rgb0, mask0 = get_arrays(img, ann, _render_mask, cdir)  # memmap 을 열어 둔 채 유지
+    assert mask0.max() == 1
+    _write_ann(ann, 2)
+    _bump_mtime(ann)
+    try:
+        _, mask = get_arrays(img, ann, _render_mask, cdir)
+    except CacheUnavailable:  # Windows: 열린 memmap 때문에 교체 불가 — 폴백 허용
+        return
+    assert mask.max() == 2  # 옛 마스크(1)를 돌려주면 안 된다
+
+
+def test_image_change_while_old_arrays_open_never_returns_stale(tmp_path):
+    img, ann = _make(tmp_path, 40, 30)
+    cdir = tmp_path / "c"
+    rgb0, mask0 = get_arrays(img, ann, _render_mask, cdir)  # memmap 유지
+    new = np.full((50, 60, 3), 7, np.uint8)
+    Image.fromarray(new).save(img)
+    _bump_mtime(img)
+    try:
+        rgb, mask = get_arrays(img, ann, _render_mask, cdir)
+    except CacheUnavailable:
+        return
+    assert rgb.shape == (50, 60, 3) and mask.shape == (50, 60)
+    assert np.array_equal(rgb, new)
