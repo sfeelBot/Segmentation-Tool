@@ -637,14 +637,21 @@ def _colorize_and_blend(
     return _blend(orig_np, color_img, foreground, opacity, w, h)
 
 
-def downscale_class_map(class_map: np.ndarray) -> np.ndarray:
-    """미리보기 크기(`_MAX_OVERLAY_DIM`)로 NEAREST 축소한 int64 사본. 이미 작으면 입력 그대로."""
-    h, w = class_map.shape
+def overlay_size(shape: tuple[int, int]) -> tuple[int, int]:
+    """`shape=(h, w)` class_map의 미리보기 오버레이 크기 `(w, h)` — 축소 규칙의 단일 출처."""
+    h, w = shape
     max_dim = max(h, w)
     if max_dim <= _MAX_OVERLAY_DIM:
-        return class_map
+        return w, h
     scale = _MAX_OVERLAY_DIM / max_dim
-    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    return max(1, round(w * scale)), max(1, round(h * scale))
+
+
+def downscale_class_map(class_map: np.ndarray) -> np.ndarray:
+    """미리보기 크기(`_MAX_OVERLAY_DIM`)로 NEAREST 축소한 int64 사본. 이미 작으면 입력 그대로."""
+    nw, nh = overlay_size(class_map.shape)
+    if (nh, nw) == class_map.shape:
+        return class_map
     # class_map은 정수 클래스 ID이므로 NEAREST로만 축소 (보간 시 클래스 ID가 오염됨).
     # 원본 class_map 배열(호출자 소유)은 mutate하지 않고 새 배열을 만든다.
     return np.array(

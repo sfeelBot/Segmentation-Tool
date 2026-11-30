@@ -832,6 +832,13 @@ class ZoneAnalysisTab(QWidget):
                 with Image.open(str(path)) as im:
                     rgb_im = im.convert("RGB")
                     self._image_size = rgb_im.size   # (w, h)
+                    if self._last_result is not None:
+                        # 같은 디코딩으로 _resized_original 캐시도 채운다(20MP 재디코딩 제거).
+                        # thumbnail()은 in-place 변형이므로 원본에서 먼저 리사이즈한다.
+                        small_size = engine.overlay_size(self._last_result.class_map.shape)
+                        small = np.array(rgb_im.resize(small_size, Image.BILINEAR), dtype=np.uint8)
+                        small.setflags(write=False)
+                        self._orig_small_cache = ((path, small_size), small)
                     rgb_im.thumbnail((_PREVIEW_MAX_DIM, _PREVIEW_MAX_DIM), Image.BILINEAR)
                     preview_rgb = np.array(rgb_im)
                 self._original_pixmap = _rgb_to_qpixmap(preview_rgb)
