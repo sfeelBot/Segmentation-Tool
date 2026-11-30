@@ -27,7 +27,11 @@ from torch.utils.data import Dataset
 from PIL import Image, ImageDraw
 
 from app.core.annotation_store import rle_decode
+from app.core import image_cache as _image_cache
 from app.core import project as _project
+from app.core.logger import get_logger
+
+log = get_logger(__name__)
 
 IMAGENET_MEAN = [0.485, 0.456, 0.406]
 IMAGENET_STD  = [0.229, 0.224, 0.225]
@@ -48,6 +52,7 @@ class SegmentationDataset(Dataset):
         patches_per_image: int = 50,        # random_crop epoch당 이미지 1장에서 뽑을 패치 수
         augment_fn=None,
         cache_bytes_budget: int = _DEFAULT_CACHE_BUDGET_BYTES,
+        use_cache: bool = True,             # raw memmap 캐시 사용 (False = 기존 PIL 경로)
     ) -> None:
         self._size = image_size
         self._mode = mode
@@ -65,6 +70,12 @@ class SegmentationDataset(Dataset):
         self._cache_budget = max(0, cache_bytes_budget)
         self._img_cache: "OrderedDict[Path, tuple]" = OrderedDict()
         self._cache_bytes = 0
+        # raw memmap 캐시 — 생성 실패한 이미지는 이후 legacy 경로로 (이미지별, 재시도 안 함)
+        self._use_cache = use_cache
+        self._cache_unavailable: set[Path] = set()
+        # resize 모드(검증 세트) 리사이즈 결과 메모: img_path → (stat 키, img_np, mask_np)
+        # ponytail: 검증 이미지 수 × 0.8MB(512²) 무제한 — 수천 장이면 상한 필요.
+        self._resized_memo: dict[Path, tuple] = {}
 
     def __len__(self) -> int:
         # random_crop: 이미지당 patches_per_image 개 패치 → epoch당 학습량 증가
@@ -77,10 +88,69 @@ class SegmentationDataset(Dataset):
         pair_idx = idx % len(self._pairs)
         img_path, ann_path = self._pairs[pair_idx]
 
+        tw, th = self._size
+        arrays = None
+        if self._use_cache and img_path not in self._cache_unavailable:
+            arrays = self._patch_from_cache(pair_idx, img_path, ann_path, tw, th)
+        if arrays is None:
+            arrays = self._patch_legacy(pair_idx, img_path, ann_path, tw, th)
+        img_np, mask_np = arrays
+
+        # Albumentations 증강
+        if self._augment is not None:
+            aug     = self._augment(image=img_np, mask=mask_np)
+            img_np  = aug["image"]
+            mask_np = aug["mask"]
+
+        import torchvision.transforms.functional as TF  # 지연 임포트 — 콜드 기동 단축
+
+        img_tensor  = TF.to_tensor(img_np)
+        img_tensor  = TF.normalize(img_tensor, IMAGENET_MEAN, IMAGENET_STD)
+        mask_tensor = torch.from_numpy(mask_np).long()
+
+        return img_tensor, mask_tensor
+
+    def _patch_from_cache(
+        self, pair_idx: int, img_path: Path, ann_path: Path, tw: int, th: int,
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        """raw 캐시에서 패치 추출. 캐시 불가면 None (이후 이 이미지는 legacy 경로)."""
+        memoize = self._mode == "resize" and self._augment is None
+        if memoize:
+            try:
+                key = (img_path.stat().st_mtime_ns, ann_path.stat().st_mtime_ns)
+            except OSError:
+                key = None
+            memo = self._resized_memo.get(img_path)
+            if memo is not None and key is not None and memo[0] == key:
+                return memo[1], memo[2]
+        try:
+            img_arr, mask_arr = _image_cache.get_arrays(img_path, ann_path, _render_mask)
+        except _image_cache.CacheUnavailable as e:
+            self._cache_unavailable.add(img_path)
+            log.warning(f"이미지 캐시 사용 불가 — 기존 경로로 진행({img_path.name}): {e}")
+            return None
+
+        h_orig, w_orig = img_arr.shape[:2]
+        if self._mode == "resize" or w_orig < tw or h_orig < th:
+            # resize 모드 또는 패치보다 작은 이미지(resize 폴백) — legacy 와 같은 PIL 리사이즈
+            img_np = np.array(Image.fromarray(np.asarray(img_arr)).resize((tw, th), Image.BILINEAR),
+                              dtype=np.uint8)
+            mask_np = np.array(Image.fromarray(np.asarray(mask_arr)).resize((tw, th), Image.NEAREST),
+                               dtype=np.uint8)
+            if memoize and key is not None:
+                self._resized_memo[img_path] = (key, img_np, mask_np)
+            return img_np, mask_np
+
+        x0, y0 = self._crop_pos(pair_idx, w_orig, h_orig, tw, th)
+        return (np.ascontiguousarray(img_arr[y0:y0 + th, x0:x0 + tw]),
+                np.ascontiguousarray(mask_arr[y0:y0 + th, x0:x0 + tw]))
+
+    def _patch_legacy(
+        self, pair_idx: int, img_path: Path, ann_path: Path, tw: int, th: int,
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """기존 PIL 디코딩 경로 (use_cache=False 기준·폴백)."""
         image, mask_pil = self._load_cached(img_path, ann_path)
         w_orig, h_orig = image.size
-
-        tw, th = self._size
 
         if self._mode == "resize":
             image    = image.resize((tw, th), Image.BILINEAR)
@@ -103,19 +173,7 @@ class SegmentationDataset(Dataset):
                 img_np   = np.array(image,    dtype=np.uint8)
                 mask_np  = np.array(mask_pil, dtype=np.uint8)
 
-        # Albumentations 증강
-        if self._augment is not None:
-            aug     = self._augment(image=img_np, mask=mask_np)
-            img_np  = aug["image"]
-            mask_np = aug["mask"]
-
-        import torchvision.transforms.functional as TF  # 지연 임포트 — 콜드 기동 단축
-
-        img_tensor  = TF.to_tensor(img_np)
-        img_tensor  = TF.normalize(img_tensor, IMAGENET_MEAN, IMAGENET_STD)
-        mask_tensor = torch.from_numpy(mask_np).long()
-
-        return img_tensor, mask_tensor
+        return img_np, mask_np
 
     @property
     def num_pairs(self) -> int:
