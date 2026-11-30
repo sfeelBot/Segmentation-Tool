@@ -1210,6 +1210,7 @@ class ZoneAnalysisTab(QWidget):
                     min_pixel_size=min_pixel_size,
                     opacity=0.5,
                     classes=classes,
+                    build_overlay=False,   # 오버레이는 _show_overlay_state→_reblend_overlay가 채운다(20MP 재디코딩 회피)
                 )
                 # 타겟 클래스가 (재)선택될 때마다 블랍 라벨맵을 새로 계산한다 — 라벨
                 # id는 마스크에 종속적이라 클래스가 바뀌면 이전 삭제 이력은 무의미

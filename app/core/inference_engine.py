@@ -259,8 +259,13 @@ def refilter(
     min_pixel_size: int,
     opacity: float,
     classes: list[ClassDef] | None = None,
+    *,
+    build_overlay: bool = True,
 ) -> InferenceResult:
     """모델 재실행 없이 threshold 만 바꿔 InferenceResult를 재계산.
+
+    build_overlay=False: 이미지를 열지도 합성하지도 않고 overlay_image는 null QImage —
+    호출부가 reblend 등으로 직접 채울 때만 쓴다(zone 탭, 20MP 재디코딩 회피).
 
     UI(추론 탭)에서 min_confidence/min_pixel_size 슬라이더·스핀박스 값이 바뀔 때
     호출한다 — numpy/cv2 연산만 수행하므로 opacity 슬라이더처럼 forward pass를
@@ -270,15 +275,17 @@ def refilter(
     """
     classes = classes if classes is not None else load_classes()
     cls_map = {c.class_id: c for c in classes}
-    pil_img = (
-        image_path_or_pil if isinstance(image_path_or_pil, Image.Image)
-        else Image.open(str(image_path_or_pil)).convert("RGB")
-    )
-
     class_map, blobs = _compute_blobs_and_filter(
         raw_class_map, confidence_map, classes, min_confidence, min_pixel_size
     )
-    overlay_img = _colorize_and_blend(pil_img, class_map, cls_map, opacity)
+    if build_overlay:
+        pil_img = (
+            image_path_or_pil if isinstance(image_path_or_pil, Image.Image)
+            else Image.open(str(image_path_or_pil)).convert("RGB")
+        )
+        overlay_img = _colorize_and_blend(pil_img, class_map, cls_map, opacity)
+    else:
+        overlay_img = QImage()
 
     total = class_map.size
     stats = sorted(
