@@ -1,8 +1,10 @@
 """추론 엔진 — 체크포인트 로드, 전처리, 포워드 패스, 마스크 컬러화."""
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -259,8 +261,13 @@ def refilter(
     min_pixel_size: int,
     opacity: float,
     classes: list[ClassDef] | None = None,
+    *,
+    build_overlay: bool = True,
 ) -> InferenceResult:
     """모델 재실행 없이 threshold 만 바꿔 InferenceResult를 재계산.
+
+    build_overlay=False: 이미지를 열지도 합성하지도 않고 overlay_image는 null QImage —
+    호출부가 reblend 등으로 직접 채울 때만 쓴다(zone 탭, 20MP 재디코딩 회피).
 
     UI(추론 탭)에서 min_confidence/min_pixel_size 슬라이더·스핀박스 값이 바뀔 때
     호출한다 — numpy/cv2 연산만 수행하므로 opacity 슬라이더처럼 forward pass를
@@ -270,15 +277,17 @@ def refilter(
     """
     classes = classes if classes is not None else load_classes()
     cls_map = {c.class_id: c for c in classes}
-    pil_img = (
-        image_path_or_pil if isinstance(image_path_or_pil, Image.Image)
-        else Image.open(str(image_path_or_pil)).convert("RGB")
-    )
-
     class_map, blobs = _compute_blobs_and_filter(
         raw_class_map, confidence_map, classes, min_confidence, min_pixel_size
     )
-    overlay_img = _colorize_and_blend(pil_img, class_map, cls_map, opacity)
+    if build_overlay:
+        pil_img = (
+            image_path_or_pil if isinstance(image_path_or_pil, Image.Image)
+            else Image.open(str(image_path_or_pil)).convert("RGB")
+        )
+        overlay_img = _colorize_and_blend(pil_img, class_map, cls_map, opacity)
+    else:
+        overlay_img = QImage()
 
     total = class_map.size
     stats = sorted(
@@ -532,23 +541,7 @@ def _compute_blobs_and_filter(
     name_by_id = {c.class_id: c.name for c in classes}
     blob_id = 1
 
-    for cid in (int(c) for c in np.unique(class_map)):
-        if cid == 0:
-            continue
-        mask = (class_map == cid).astype(np.uint8)
-        n_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
-        if n_labels <= 1:
-            continue
-
-        # per-blob mean confidence — 라벨별 O(H×W) 부울 인덱싱 대신 bincount로 전체 픽셀을
-        # 한 번씩만 훑는다. min/max는 채택된 blob만 그 bbox 안에서 구한다(아래) — 전체 픽셀
-        # ufunc.at 산포가 느렸다(zone perf D7, 결과 동일).
-        flat_labels = labels.ravel()
-        flat_conf   = confidence_map.ravel().astype(np.float64)
-        cnt = np.bincount(flat_labels, minlength=n_labels)
-        sum_conf = np.bincount(flat_labels, weights=flat_conf, minlength=n_labels)
-        mean_per_label = sum_conf / np.maximum(cnt, 1)
-
+    for cid, n_labels, labels, stats, centroids, mean_per_label in _blob_table(class_map, confidence_map):
         reject_labels: list[int] = []
         for lbl in range(1, n_labels):   # 0 = 배경 라벨
             pixel_count = int(stats[lbl, cv2.CC_STAT_AREA])
@@ -584,9 +577,65 @@ def _compute_blobs_and_filter(
         if reject_labels:
             if filtered is class_map:
                 filtered = class_map.copy()
-            filtered[np.isin(labels, reject_labels)] = 0
+            reject_lut = np.zeros(n_labels, dtype=bool)
+            reject_lut[reject_labels] = True
+            filtered[reject_lut[labels]] = 0   # np.isin과 같은 마스크, 정렬 없는 룩업
 
     return filtered, blobs
+
+
+# perf 2026-11-30 T5: threshold(min_confidence/min_pixel_size)와 무관한 클래스별 블랍 표
+# (연결요소 라벨·stats·중심점·bincount 평균 신뢰도)를 마지막 입력 1쌍에 대해 캐시한다.
+# 키는 두 배열 객체의 `is` 동일성이고 값이 두 배열의 강한 참조를 쥐어 id 재사용이 없다.
+# 같은 배열 객체를 호출 사이에 in-place 수정하는 사용은 지원하지 않는다(호출부는
+# InferenceResult.raw_class_map/confidence_map을 읽기만 한다). 워커 스레드(추론 QThread)와
+# GUI 스레드가 함께 부르므로 슬롯 읽기/쓰기는 락으로 보호하고, 표 자체는 읽기 전용이다.
+_blob_table_lock = threading.Lock()
+_blob_table_cache: tuple[np.ndarray, np.ndarray, list[tuple]] | None = None
+
+
+def _blob_table(class_map: np.ndarray, confidence_map: np.ndarray) -> list[tuple]:
+    """[(cid, n_labels, labels, stats, centroids, mean_per_label)] — 배경·빈 클래스 제외, cid 오름차순."""
+    global _blob_table_cache
+    with _blob_table_lock:
+        cached = _blob_table_cache
+    if cached is not None and cached[0] is class_map and cached[1] is confidence_map:
+        return cached[2]
+
+    table: list[tuple] = []
+    flat_conf: np.ndarray | None = None
+    for cid in _present_class_ids(class_map):
+        if cid == 0:
+            continue
+        mask = (class_map == cid).view(np.uint8)
+        n_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if n_labels <= 1:
+            continue
+        # per-blob mean confidence — 라벨별 O(H×W) 부울 인덱싱 대신 bincount로 전체 픽셀을
+        # 한 번씩만 훑는다. min/max는 채택된 blob만 그 bbox 안에서 구한다 — 전체 픽셀
+        # ufunc.at 산포가 느렸다(zone perf D7, 결과 동일).
+        if flat_conf is None:
+            flat_conf = confidence_map.ravel().astype(np.float64)
+        flat_labels = labels.ravel()
+        cnt = np.bincount(flat_labels, minlength=n_labels)
+        sum_conf = np.bincount(flat_labels, weights=flat_conf, minlength=n_labels)
+        mean_per_label = sum_conf / np.maximum(cnt, 1)
+        for arr in (labels, stats, centroids, mean_per_label):
+            arr.flags.writeable = False
+        table.append((cid, n_labels, labels, stats, centroids, mean_per_label))
+
+    with _blob_table_lock:
+        _blob_table_cache = (class_map, confidence_map, table)
+    return table
+
+
+def _present_class_ids(class_map: np.ndarray) -> list[int]:
+    """np.unique(class_map)와 같은 오름차순 id 목록 — 작은 음 아닌 정수면 bincount로 빠르게."""
+    if class_map.size and np.can_cast(class_map.dtype, np.intp):
+        lo, hi = int(class_map.min()), int(class_map.max())
+        if lo >= 0 and hi < 65536:
+            return [int(c) for c in np.flatnonzero(np.bincount(class_map.ravel()))]
+    return [int(c) for c in np.unique(class_map)]
 
 
 def _pick_device() -> torch.device:
@@ -630,30 +679,72 @@ def _colorize_and_blend(
     return _blend(orig_np, color_img, foreground, opacity, w, h)
 
 
+def overlay_size(shape: tuple[int, int]) -> tuple[int, int]:
+    """`shape=(h, w)` class_map의 미리보기 오버레이 크기 `(w, h)` — 축소 규칙의 단일 출처."""
+    h, w = shape
+    max_dim = max(h, w)
+    if max_dim <= _MAX_OVERLAY_DIM:
+        return w, h
+    scale = _MAX_OVERLAY_DIM / max_dim
+    return max(1, round(w * scale)), max(1, round(h * scale))
+
+
+def downscale_class_map(class_map: np.ndarray) -> np.ndarray:
+    """미리보기 크기(`_MAX_OVERLAY_DIM`)로 NEAREST 축소한 int64 사본. 이미 작으면 입력 그대로."""
+    nw, nh = overlay_size(class_map.shape)
+    if (nh, nw) == class_map.shape:
+        return class_map
+    # class_map은 정수 클래스 ID이므로 NEAREST로만 축소 (보간 시 클래스 ID가 오염됨).
+    # 원본 class_map 배열(호출자 소유)은 mutate하지 않고 새 배열을 만든다.
+    return np.array(
+        Image.fromarray(class_map.astype(np.uint8)).resize((nw, nh), Image.NEAREST),
+        dtype=np.int64,
+    )
+
+
+def downscale_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """bool 마스크를 `shape=(h, w)`로 NEAREST 축소 — `downscale_class_map`과 같은 샘플 격자."""
+    if mask.shape == tuple(shape):
+        return mask
+    h, w = shape
+    return np.array(
+        Image.fromarray(mask.astype(np.uint8)).resize((w, h), Image.NEAREST),
+        dtype=bool,
+    )
+
+
+def colorize_work_map(
+    class_map_work: np.ndarray, cls_map: dict[int, ClassDef],
+) -> tuple[np.ndarray, np.ndarray]:
+    """(color_img, foreground) — 이미 축소된 작업 배열을 클래스 색으로 칠한다."""
+    h, w = class_map_work.shape
+    if class_map_work.dtype.kind in "iu" and class_map_work.size and (
+        class_map_work.dtype == np.uint8
+        or (class_map_work.min() >= 0 and class_map_work.max() <= 255)
+    ):
+        # 값이 0..255면 256행 룩업 테이블로 색칠 (클래스별 == 불필요).
+        # cv2.LUT는 단일 채널 입력에 3채널 LUT를 허용하지 않아(lutcn == cn 필요)
+        # GRAY2BGR로 채널을 복제한 뒤 (256,1,3) LUT를 한 번 적용한다.
+        lut = np.zeros((256, 3), dtype=np.uint8)
+        for cid, cls in cls_map.items():
+            if 0 <= cid <= 255:
+                lut[cid] = cls.color
+        idx = cv2.cvtColor(class_map_work.astype(np.uint8, copy=False), cv2.COLOR_GRAY2BGR)
+        return cv2.LUT(idx, lut.reshape(256, 1, 3)), class_map_work != 0
+    color_img = np.zeros((h, w, 3), dtype=np.uint8)
+    for cid, cls in cls_map.items():
+        color_img[class_map_work == cid] = cls.color
+    return color_img, class_map_work != 0
+
+
 def _colorize_layer(
     class_map: np.ndarray, cls_map: dict[int, ClassDef],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int]]:
     """(class_map_work, color_img, foreground, (w, h)) — 미리보기 크기 축소 + 클래스 색칠."""
-    h, w = class_map.shape
-
-    max_dim = max(h, w)
-    if max_dim > _MAX_OVERLAY_DIM:
-        scale = _MAX_OVERLAY_DIM / max_dim
-        w, h = max(1, round(class_map.shape[1] * scale)), max(1, round(class_map.shape[0] * scale))
-        # class_map은 정수 클래스 ID이므로 NEAREST로만 축소 (보간 시 클래스 ID가 오염됨).
-        # 원본 class_map 배열(호출자 소유)은 mutate하지 않고 새 배열을 만든다.
-        class_map_work = np.array(
-            Image.fromarray(class_map.astype(np.uint8)).resize((w, h), Image.NEAREST),
-            dtype=np.int64,
-        )
-    else:
-        class_map_work = class_map
-
-    color_img = np.zeros((h, w, 3), dtype=np.uint8)
-    for cid, cls in cls_map.items():
-        mask = class_map_work == cid
-        color_img[mask] = cls.color
-    return class_map_work, color_img, class_map_work != 0, (w, h)
+    class_map_work = downscale_class_map(class_map)
+    color_img, foreground = colorize_work_map(class_map_work, cls_map)
+    h, w = class_map_work.shape
+    return class_map_work, color_img, foreground, (w, h)
 
 
 def _blend(
@@ -661,14 +752,73 @@ def _blend(
     opacity: float, w: int, h: int,
 ) -> QImage:
     """(w, h)로 축소한 원본(BILINEAR, uint8 RGB) 위에 색칠 레이어를 opacity로 블렌드."""
+    return _to_qimage(_blend_array(orig_np, color_img, foreground, opacity), w, h)
+
+
+def _blend_array(
+    orig_np: np.ndarray, color_img: np.ndarray, foreground: np.ndarray, opacity: float,
+) -> np.ndarray:
+    """`_blend`의 픽셀 연산 — 화소별 함수라 부분 영역에 적용해도 전체 결과의 같은 영역과 동일."""
     blended = orig_np.copy()
     blended[foreground] = (
         orig_np[foreground] * (1 - opacity) + color_img[foreground] * opacity
     ).clip(0, 255).astype(np.uint8)
+    return blended
 
-    qimg = QImage(
-        blended.tobytes(), w, h,
-        w * 3,
-        QImage.Format.Format_RGB888,
-    )
-    return qimg
+
+def _to_qimage(blended: np.ndarray, w: int, h: int) -> QImage:
+    # tobytes() 사본 — QImage가 이후 바뀔 수 있는 배열 버퍼를 참조하지 않게 한다.
+    return QImage(blended.tobytes(), w, h, w * 3, QImage.Format.Format_RGB888)
+
+
+class BlendState(NamedTuple):
+    """직전 증분 합성 입력·결과(배열은 읽기 전용 사본, orig_np는 호출자 객체 참조)."""
+    orig_np: np.ndarray
+    opacity: float
+    color_img: np.ndarray
+    foreground: np.ndarray
+    blended: np.ndarray
+
+
+def _frozen(a: np.ndarray) -> np.ndarray:
+    a = a.copy()
+    a.setflags(write=False)
+    return a
+
+
+def blend_incremental(
+    orig_np: np.ndarray, color_img: np.ndarray, foreground: np.ndarray,
+    opacity: float, w: int, h: int, prev: BlendState | None,
+) -> tuple[QImage, BlendState]:
+    """`_blend`와 바이트 동일한 QImage — 직전과 같은 `orig_np` 객체·opacity·shape면
+    바뀐 화소의 bbox만 다시 합성한다. 그 외에는 전체 합성으로 폴백.
+
+    ponytail: `orig_np` 동일성은 객체 `is`로만 본다 — 호출자가 같은 배열을 제자리 수정하면
+    감지하지 못한다(Zone 탭의 축소 원본은 읽기 전용 캐시라 해당 없음)."""
+    if (
+        prev is not None and prev.orig_np is orig_np and prev.opacity == opacity
+        and prev.color_img.shape == color_img.shape == orig_np.shape
+        and prev.foreground.shape == foreground.shape == orig_np.shape[:2]
+    ):
+        # 행·열 축약만 쓴다 — (h,w,3)의 any(axis=2)는 20ms대로 느리다.
+        ch_c = color_img != prev.color_img
+        ch_f = foreground != prev.foreground
+        hh, ww = foreground.shape
+        rows = np.flatnonzero(ch_c.reshape(hh, -1).any(axis=1) | ch_f.any(axis=1))
+        if rows.size == 0:
+            return _to_qimage(prev.blended, w, h), prev
+        cols = np.flatnonzero(ch_c.any(axis=0).any(axis=1) | ch_f.any(axis=0))
+        y0, y1, x0, x1 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+        if (y1 - y0) * (x1 - x0) * 2 <= hh * ww:
+            blended = prev.blended.copy()
+            blended[y0:y1, x0:x1] = _blend_array(
+                orig_np[y0:y1, x0:x1], color_img[y0:y1, x0:x1],
+                foreground[y0:y1, x0:x1], opacity,
+            )
+            blended.setflags(write=False)
+            state = BlendState(orig_np, opacity, _frozen(color_img), _frozen(foreground), blended)
+            return _to_qimage(blended, w, h), state
+    blended = _blend_array(orig_np, color_img, foreground, opacity)
+    blended.setflags(write=False)
+    state = BlendState(orig_np, opacity, _frozen(color_img), _frozen(foreground), blended)
+    return _to_qimage(blended, w, h), state

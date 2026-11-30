@@ -190,12 +190,23 @@ def apply_edits(
     return ai_mask, apply_manual_strokes(final, manual_strokes[start:])
 
 
-def zone_stats(zone_mask: np.ndarray, target_class_mask: np.ndarray) -> float:
-    """존 마스크 면적 대비 타겟 클래스(AND) 픽셀 비율(%)."""
-    area = np.count_nonzero(zone_mask)   # bool 전용(D13) — 정수 마스크 sum과 의미가 다름
+def zone_stats(
+    zone_mask: np.ndarray, target_class_mask: np.ndarray, zone_area: int | None = None,
+) -> float:
+    """존 마스크 면적 대비 타겟 클래스(AND) 픽셀 비율(%).
+
+    `zone_area`는 호출부가 캐시한 `np.count_nonzero(zone_mask)`(같은 값이어야 함).
+    분자는 타겟 마스크의 bbox 안에서만 AND한다 — 밖은 어차피 0이라 결과 동일."""
+    area = np.count_nonzero(zone_mask) if zone_area is None else zone_area   # bool 전용(D13) — 정수 마스크 sum과 의미가 다름
     if area == 0:
         return 0.0
-    hit = np.count_nonzero(zone_mask & target_class_mask)
+    rows = np.flatnonzero(target_class_mask.any(axis=1))
+    if rows.size == 0:
+        hit = 0
+    else:
+        cols = np.flatnonzero(target_class_mask.any(axis=0))
+        sl = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+        hit = np.count_nonzero(zone_mask[sl] & target_class_mask[sl])
     return hit / area * 100.0
 
 
@@ -246,18 +257,24 @@ def zone_blob_stats(
     "R3" 판단 2). 교집합이 전혀 없으면(100% 수동 blob) `ai_score=None`.
     zone 배정은 blob 중심점(centroid) 기준(스펙 판단 3).
     """
-    labels, stats, centroids = compute_blob_labels(final_mask)
+    h, w = final_mask.shape
+    # final_mask 밖의 ai 픽셀은 라벨 0(배경)이라 점수에 쓰이지 않는다 -> final_mask의
+    # bbox만 잘라 라벨링·집계한다(20MP 전체 라벨링/float64 변환 회피). 크롭 안에서도
+    # 라벨 번호는 래스터 순서 그대로라 전체 이미지 기준과 같다.
+    rows = np.flatnonzero(final_mask.any(axis=1))
+    if rows.size == 0:
+        return []
+    cols = np.flatnonzero(final_mask.any(axis=0))
+    y0, y1, x0, x1 = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+    labels, stats, centroids = compute_blob_labels(final_mask[y0:y1, x0:x1])
     n_labels = stats.shape[0]
 
-    flat_labels = labels.ravel()
-    ai_flat = ai_mask.ravel()
-    conf_flat = confidence_map.ravel().astype(np.float64)
-    ai_labels = flat_labels[ai_flat]
-    ai_conf = conf_flat[ai_flat]
+    ai_crop = ai_mask[y0:y1, x0:x1]
+    ai_labels = labels[ai_crop]
+    ai_conf = confidence_map[y0:y1, x0:x1][ai_crop].astype(np.float64)
     ai_cnt = np.bincount(ai_labels, minlength=n_labels)
     ai_sum = np.bincount(ai_labels, weights=ai_conf, minlength=n_labels)
 
-    h, w = final_mask.shape
     results: list[ZoneBlobStat] = []
     for lbl in range(1, n_labels):   # 0 = 배경
         pixel_count = int(stats[lbl, cv2.CC_STAT_AREA])
@@ -266,7 +283,11 @@ def zone_blob_stats(
         cnt = int(ai_cnt[lbl])
         ai_score = float(ai_sum[lbl] / cnt) if cnt > 0 else None
 
-        cx, cy = centroids[lbl]
+        # 원 좌표계로 복원. cv2 중심점 = 정수합/면적(float64 나눗셈 1회)이므로 크롭 기준
+        # 정수합을 round로 복원한 뒤 x0·면적을 더해 다시 1회 나누면 전체 이미지 값과 비트 동일.
+        # (Σx)/n + x0 는 (Σx + x0·n)/n 과 1ulp 다를 수 있어 단순 `+= x0` 는 쓰지 않는다.
+        cx = (round(centroids[lbl, 0] * pixel_count) + x0 * pixel_count) / pixel_count
+        cy = (round(centroids[lbl, 1] * pixel_count) + y0 * pixel_count) / pixel_count
         px = min(max(int(round(cx)), 0), w - 1)
         py = min(max(int(round(cy)), 0), h - 1)
         zone_name = "미분류"   # 가장 큰 원 밖("바깥쪽" 존, 2026-10-30 제거)이거나 수동 그리기로
@@ -283,8 +304,8 @@ def zone_blob_stats(
             ai_score=ai_score,
             centroid_x=float(cx),
             centroid_y=float(cy),
-            bbox_x=int(stats[lbl, cv2.CC_STAT_LEFT]),
-            bbox_y=int(stats[lbl, cv2.CC_STAT_TOP]),
+            bbox_x=int(stats[lbl, cv2.CC_STAT_LEFT]) + x0,
+            bbox_y=int(stats[lbl, cv2.CC_STAT_TOP]) + y0,
             bbox_w=int(stats[lbl, cv2.CC_STAT_WIDTH]),
             bbox_h=int(stats[lbl, cv2.CC_STAT_HEIGHT]),
         ))

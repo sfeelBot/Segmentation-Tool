@@ -7838,3 +7838,29 @@ exec()` 인스턴스 호출이라 정적 `QMessageBox.question()` 모킹만으�
 - 회귀: G1 18/18, G2 16/16, G5 14/14, g3b_bug065 5/5, G4 생성 동일. G3 7r·G3b R1~R3 FAIL은 옛 "편집 유지" 기대 → 새 규칙대로(기대 변경 항목). pytest 213 passed / 1 failed(기존 step_indicator, 잔여 a.zone.json 삭제), check_perf_equivalence fail 0, release.ini 1.19.1, generate_version_info 정상.
 - 신규: BUG-068(P3, 추론 중 배치 "영역 적용"과 사이드카 경합 — 고정 인터리빙으로 편집 되살아남 재현), BUG-069(P3, 다중 클래스 타겟 선택이 재추론·전환 뒤 첫 클래스로 — 기존 동작, CHANGELOG "타겟 클래스 유지" 서술과 불일치). BUG-065 Closed.
 - 못 한 것: 실제 창 육안, 실제 GPU 추론, installer.
+
+## 2026-12-01 — R부검사 결과 이미지 저장(7574172..e9fbbfe) 검증 (통과)
+- 신규 테스트 5/5 통과. 전체 pytest: 218 passed / 2 failed(test_zone_step_indicator = 7574172 기준에서도 동일 실패, test_zone_edit_toolbar = 테스트가 CWD에 남긴 a.zone.json 오염으로 기준에서도 재현, BUG-034류). 이번 변경 무관.
+- offscreen 실제 RAnalysisTab으로 실이미지(한글 파일명 포함)+ROI 검출 -> 버튼 클릭 -> 폴더 선택 monkeypatch: PNG 2장 저장, 완료/없음/실패 안내(ko/en) 확인, 취소 시 무동작. 버튼은 Excel 버튼 바로 아래. `py main.py` 12초 구동 크래시 없음.
+- 못 한 것: 실제 창 육안(offscreen은 폰트 없음), 실제 QFileDialog 조작. 테스트가 남긴 a.zone.json 은 그대로 둠.
+## 2026-11-30 — zone-v1.19.2 후처리 편집 성능 개선 검증 (통과)
+- 대상: `perf/zone-postprocess-20261130` HEAD `eca0479`(55c40ff..eca0479), 기준 코드 = origin/feature/zone-analysis-tab(`git archive`로 스크래치에 풀어 비교).
+- pytest 237 passed / 1 failed(기존 test_zone_step_indicator), `a.zone.json` 삭제. 20MP 합성 골든 패스(로드→브러시 3→지우개 2→블랍 삭제 4→Undo 6→브러시→threshold 30/70/50→삭제→B 전환(사이드카 없음)→복귀→불투명도→F키→새 탭 사이드카 복원) 38단계: 전/후 존 비율·마스크 해시·오버레이 해시·캔버스 픽셀 해시 전부 동일, 예외 0. bench_after 재실행: 설계 "결과" 표 대비 ±25% 이내(저장 기준선보다는 모두 빠름). release.ini 1.19.2, CHANGELOG zone-v1.19.2, generate_version_info 정상. `python main.py` 12초 기동 정상(조작은 못 함).
+- 신규 버그 없음. 못 한 것: 실제 창 마우스 육안 조작, 실제 녹 이미지.
+
+## 2026-11-30 — zone-v1.19.3 후처리 편집 성능 2차 검증 (통과)
+- 대상: `perf/zone-postprocess-2-20261130` HEAD `f277147`(f8767c0..f277147). 기준 = origin/feature/zone-analysis-tab(1377ebb)를 `git archive`로 스크래치(zone-verify\base2)에 풀어 비교.
+- pytest 276 passed / 1 failed(기존 test_zone_step_indicator), `a.zone.json` 삭제. 골든 패스 스크립트(golden2.py: 블랍 통계 repr 비교 추가) 단일 클래스 38단계·다중 클래스(타겟 전환 포함) 50단계: 전/후 존 비율·마스크 해시·오버레이 QImage 해시·캔버스 pixmap 해시·블랍 통계(중심점 포함) 전부 동일, 예외 0. bench_after2 재실행: 설계 결과표 ±25% 이내, 1차보다 모두 빠름. release.ini 1.19.3, CHANGELOG zone-v1.19.3, generate_version_info 성공. `python main.py` 12초 기동 정상(오류 0).
+- 신규 버그 없음. 못 한 것: 실제 창 마우스 육안 조작, 실제 녹 이미지, 사이드카 없는 이미지 B는 원이 없어 존/블랍 통계가 빈 값(비교 대상 아님).
+
+## 2026-12-01 — zone-v1.19.4 후처리 편집 성능 3차 검증 (통과)
+- 대상: `perf/zone-postprocess-3-20261201` HEAD `d3f3680`(cf2cae4..d3f3680). 기준 = origin/feature/zone-analysis-tab(1377ebb)을 `git archive`로 스크래치 zone-verify\base3에 풀어 비교.
+- pytest: 첫 실행 2 failed(기존 step_indicator + test_zone_edit_toolbar 1건 일시 실패) / 301 passed, 이후 단독·전체 재실행 2회는 1 failed(기존 step_indicator만) / 302 passed. `a.zone.json` 삭제.
+- 골든 패스(golden3.py = golden2 + 보강: 불투명도 직후 획, A→B→A 직후 획, F키 숨김 중 편집, 타겟 전환 직후 편집, 전체 Undo 후 재그리기): 단일 55단계·다중 69단계 전/후 존 비율·마스크 해시·오버레이 QImage 해시·캔버스 pixmap 해시·블랍 통계(중심점 repr) 전부 동일, 예외/ERROR 0, 빈 캔버스 0. 사이드카 복원(있는 A·없다가 생긴 B) 일치.
+- bench_after3 재실행: 1·2회차는 머신 노이즈로 변경 없는 항목(PIL open, refilter 단독)도 +10~25% 느려 비교 불가 → 같은 시간대에 2차 코드(cf2cae4~2)와 번갈아 측정: 3차가 모두 같거나 빠름(노이즈 0.1~1.6ms 제외), 불투명도 캐시 적중도 21.9 vs 24.1ms.
+- release.ini 1.19.4, CHANGELOG zone-v1.19.4, generate_version_info 성공. `python main.py` 창 모드 12초 기동 정상(오류 0).
+- 신규 버그 없음(P3 관찰 1건: 다중 클래스 이미지 전환 복원 값이 전환 직전 값과 다름 — 원본 기준선에서도 동일, QA.md 참조). 못 한 것: 실제 창 마우스 육안 조작.
+
+## 2026-12-01 — verifier: BUG-070 수정 + zone 테스트 cwd 격리 검증 (zone-v1.19.5, 커밋 947b208..fcb9cb1)
+- 결과: **통과**. pytest 3회 연속 304 passed(exit 0), 새 파일 없음. 골든 단일 55단계 947b208 vs HEAD 완전 동일, multi 69단계 오류 0·"A restored after switch"가 "undo after target 1"과 해시·비율 동일(BUG-070 해소). 37단계 이전은 기준선과 동일. release.ini 1.19.5·CHANGELOG·generate_version_info 정상. main.py 창 모드 12초 정상. QA.md BUG-070 Closed 갱신.
+- 못 한 것: 실제 마우스 조작(offscreen 스크립트 기준), 이미지 제거 후 재추가 직접 실행, 앱 재시작 후 복원(범위 밖).

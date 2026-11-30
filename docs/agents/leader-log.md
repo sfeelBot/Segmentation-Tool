@@ -5,8 +5,14 @@
 
 ## 현재 상황 요약
 
-<<<<<<< HEAD
 > **[최신, 2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
+> **[최신, 2026-11-30] zone 후처리 편집 성능 개선(zone-v1.19.2) — verifier 통과, push·PR 대기.**
+> 브랜치 `perf/zone-postprocess-20261130`(워크트리 `segmentation model-zone-perf`). 20MP 기준 브러시 커밋
+> 288→약190ms, Undo 462→약195ms, threshold 1016→710ms, 이미지 전환 콜드 1285→960ms. 목표 수치(≤100ms 등)는
+> 미달 — 남은 병목은 `zone_blob_stats`·`_compute_blobs_and_filter`·1칸 `_orig_small_cache`.
+> main→zone 싱크(PR #42)에서 이 파일에 충돌 마커가 남은 것을 발견해 이 브랜치에서 제거함(양쪽 내용 보존).
+
+> **[이전, 2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
 > commit 완료(`a92b37f`), tag `v1.13.3`, push는 사용자 확인 필요.**
 > 사용자 요청: "issue #41 확인해줘." `gh issue view 41`로 확인 — zone 에디션
 > 설치본(`SegmentationModelUIZone`)에서 학습 취소 시
@@ -106,7 +112,6 @@
 > zone은 `zone-v1.13.1`(미출시, 이전 라운드)이 이번 건과 무관한 별개
 > 기능이라 그대로 이어 쓰지 않고 `zone-v1.14.0`으로 MINOR 범프. 사용자가
 > 완료 후 zone/main 모두 push를 명시적으로 요청 — 테스트 통과 확인 후 바로 진행.
-=======
 > **[최신, 2026-11-12] BUG-065 사용자 결정 "편집 초기화" → zone-v1.19.1 구현·검증 완료, tag
 > `zone-v1.19.1`, push는 사용자 확인 필요.** 새 추론 결과를 받은 모든 이미지의 편집 초기화 +
 > 사이드카 즉시 반영. 신규 P3 BUG-068(배치 영역 적용과 경합), BUG-069(타겟 클래스 복귀, 결정
@@ -410,7 +415,6 @@
 > ③은 "주요 기능 추가"로 분류돼 구현 후 골든패스 실행 검증 필수. 다음 단계:
 > designer(레이아웃 압축안/원 설정 모달 UX/링·중심부 직접 네이밍 인터랙션)
 > + implementer(⑤ 선행 착수) 호출 예정. 아직 코드 변경 없음, commit 없음.
->>>>>>> origin/feature/zone-analysis-tab
 
 > **[2026-10-30 (9)] workflow-guide PPT 재작업 — 스크린샷 버튼
 > 위치 주석 + 단계 스테퍼 + 단축키 Tip 추가, commit 완료(`36a075d`),
@@ -1924,7 +1928,6 @@ main repo에 `docs/manual/workflow-guide.md`+스크린샷 56장 커밋
 파일)은 그대로 둠 — 최종본은 main에 있으므로 별도 커밋/삭제 안 함. push는
 아직 사용자 확인 전.
 
-<<<<<<< HEAD
 ## 2026-11-03 (10) — 체크포인트 주기 1 고정 + 학습 오류 batch size 안내
 
 사용자 요청: "학습 시 체크포인트 주기를 1을 고정으로 해줘. 추가로 학습 시
@@ -1958,7 +1961,6 @@ worktree(`feature/zone-analysis-tab`)에도 독립 반영 — zone은 `release.i
 범프, `docs/CHANGELOG.md`에 `[zone-v1.14.0]` 추가. 사용자가 완료 후 zone·
 main 모두 push를 이미 명시적으로 요청했으므로, 두 브랜치 커밋 완료 후 바로
 push 진행.
-=======
 ## 2026-11-02 — Zone 탭 레이아웃 미세조정 + 오버레이 토글 + 바깥쪽 클릭 선택해제
 
 사용자가 손으로 편집한 스크린샷 목업(두 "추론 실행" 버튼을 나란히 배치해
@@ -2144,4 +2146,49 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
 
 - **2026-11-12 추가 — BUG-069 사용자 답변**: "타겟 클래스는 무조건 하나야" → 실사용에서 클래스가 2개 이상인
   경우가 없어 해당 없음으로 판단, 코드 수정 없이 QA.md Closed(수정 안 함), decisions-needed 삭제, roadmap 갱신.
->>>>>>> origin/feature/zone-analysis-tab
+
+- **2026-11-12 추가 — 사용자 답변 "1번 진행 2번 충돌 가능성부터 검토 3번 진행하지마"**:
+  ① push — `cb3f325..06b0ea9` + tag `zone-v1.17.1`/`zone-v1.18.0`/`zone-v1.19.0`/`zone-v1.19.1`.
+  ② D4/D7 main 반영 — 리더가 임시 워크트리에서 origin/main(`4ae5eae`) 시험 병합: `inference_engine.py`
+  자동 병합(충돌 없음), 충돌 3개(`release.ini`, `leader-log.md`, `tests/test_training_performance.py`)는
+  성능 작업과 무관. 결과를 decisions-needed에 기록, 반영 여부는 사용자 결정 대기 유지.
+  ③ BUG-068 — 진행 안 함(Open 유지, roadmap에 표기).
+
+## 2026-12-01 — R부검사 탭 '결과 이미지 저장' 버튼 (feature/r-save-result-images)
+- 요청: R부검사 탭 우측 하단에 검출 결과 이미지 파일 저장 버튼. 옆 세션(perf/zone-postprocess-3) 충돌 회피 필수.
+- 흐름: brainstorming(전체 일괄 저장 채택) → 별도 워크트리 `segmentation model-r-save` → implementer(972d21e) → 코드 리뷰(Critical 없음, Important 3건) → implementer 수정(e9fbbfe) → verifier 통과.
+- 건드린 파일: r_analysis_tab.py, i18n.py(말미 추가), 테스트 1개. release.ini 미수정(옆 세션 작업 중).
+- 보류: 버전/CHANGELOG(옆 세션 종료 후), 동기 루프 UI 멈춤·덮어쓰기 확인·임계값 불일치(범위 밖), 에디션 브랜치 병합(사용자 결정 대기). push 안 함.
+- **2026-11-30 — zone 후처리 성능 개선(SDD)**: 사용자 요청(라벨링·zone 후처리 편집이 느림) → 계측 에이전트 2개(main/zone, 코드 무수정) → 사용자가 zone 우선 선택 → 설계(`docs/superpowers/specs/2026-11-30-zone-postprocess-perf-design.md`)·계획 승인 → SDD Task 1~5(작업별 리뷰, 최종 리뷰 + 수정 wave 1회 + 재리뷰) → verifier 통과(골든 패스 38단계 전/후 동일, 수치 ±25% 재현). 커밋 55c40ff..eca0479. 싱크 PR #42 머지(사용자 승인).
+  - Ruling: 설계 2.4항목(`set_blob_data` 캐시 무효화)을 계획에서 제외 — 효과 불분명한 추측성 변경 — 틀렸다면 웜 전환 목표(150ms) 미달(실측 407~484ms). 재측정 후 별도 판단.
+  - 사고 기록: PR #42 머지 시 `leader-log.md`에 충돌 마커 6줄이 남아 있었음(해결 스크립트가 실제로 실행되지 않았는데 확인하지 못함). 이 브랜치에서 마커만 제거.
+
+- **2026-11-30 — zone 후처리 성능 2차(SDD, zone-v1.19.3)**: 사용자 요청("zone 영역 더 줄여") → 저사양 대응 범위는 사용자가 철회 → 설계(`…-round2-design.md`)·계획 6작업 → SDD(Task 1 테스트만, 2 `zone_blob_stats` bbox 크롭(중심점 비트 동일성 수정 라운드 1회), 3 색칠 LUT, 4 `_orig_small_cache` 3칸 LRU, 5 threshold 블랍 표 캐시, 6 재측정·버전) → 최종 리뷰(Yes, Critical/Important 없음) → verifier 통과(단일 38단계·다중 클래스 50단계 원본과 동일, 벤치 ±25% 재현). 커밋 f8767c0..f277147. push·PR은 사용자 확인 대기.
+  - Ruling: 1차 설계의 "set_state 이중 recompute" 가설이 틀렸음(두 번째는 `_suppress_recompute` 조기 반환) — Task 1을 회귀 테스트만으로 종결, 실제 병목은 Task 4(재디코딩) — 틀렸다면 웜 전환 개선 근거 약화(실측 407→185ms로 확인됨).
+  - Ruling: 최종 리뷰의 선택적 Minor(이미지 제거 시 `_orig_small_cache` 정리, 메모리 문서 문구, 설계 문서 `refilter(247ms)` 문구, 테스트 print/파일핸들)는 수정 wave 없이 보류 — 머지 차단 아님 — 틀렸다면 드문 경로에서 오래된 픽셀 가능(이전부터 있던 동작).
+  - 남은 병목(최종 리뷰): 오버레이 재합성(`_blend` 약34ms+`colorize_work_map` 약21ms), 이미지 전환 시 `_zones_for` 20MP 존 마스크 재생성 약44ms, `zone_blob_stats` 약23ms.
+
+## 2026-12-01 — 병합 조율 세션: zone 계열 3개 브랜치 통합 (merge/zone-integration-20261201)
+
+사용자 요청: 여러 세션의 작업을 병합하고, 세션별 메시지 수신·충돌 감시·충돌 해결을 맡는다. 충돌 감시는
+`git merge-tree` 기반 Monitor로 수행(main 계열: main·perf/training-speed / zone 계열: zone·r-save·zone-perf).
+초기에 `feature/r-save-result-images`를 main 계열로 잘못 분류해 오탐 4건이 났고(release.ini
+`zone-v1.19.1`·공통 조상 b99419b로 zone 계열임을 확인), 그룹을 정정했다.
+
+- 세션 보고 수신: R-save(7574172..7439693, 검증 통과), ui 병목(perf/zone-postprocess-3 = zone-v1.19.4,
+  ①②③ 스택·verifier 진행 중, ① PR #43 별도 오픈), 학습속도(perf/training-speed-20261130 v1.13.4,
+  검증 통과·병합 보류 — continual training 이후 재결정).
+- 통합: 별도 워크트리 `D:\segmentation model-merge`에서 origin/feature/zone-analysis-tab → r-save →
+  zone-postprocess-3 순으로 병합. 충돌은 leader-log.md·verification-log.md뿐이며 양쪽 항목 보존으로 해결.
+- 검증: 246 passed, 수집 오류 7건은 QtTest/QtSvg DLL 환경 문제(6개 파일 단독 통과, zone-layout-compact는
+  병합 전 zone에서도 동일 오류). 앱 구동 검증은 미실시.
+- 외부 액션: push·tag·main 병합 없음. 미해결: 통합 브랜치 반영 방식, zone-postprocess-3 verifier 결과 대기,
+  main 작업 폴더의 출처 불명 미커밋 변경(dataset.py·trainer.py 등).
+- **2026-12-01 — zone 후처리 성능 3차(SDD, zone-v1.19.4)**: 사용자 요청("나머지 병목 3차 진행", main 라벨링 탭 개선은 옆 세션 종료 후) → 설계(`…-round3-design.md`)·계획 4작업 → SDD(Task 1 `cv2.LUT` 색칠, Task 2 증분 합성 `blend_incremental`, Task 3 존 비율 bbox 크롭·존 면적 캐시, Task 4 재측정·버전) → 최종 리뷰(Yes) → 문서 수정 wave 1회(불투명도 캐시 적중 행 +1.6ms 악화 반영) → verifier 통과(단일 55단계·다중 클래스 69단계 원본과 동일, 벤치 재현). 커밋 cf2cae4..d3f3680. 스택: ①perf/zone-postprocess-20261130(PR #43) → ②-2-20261130 → ③-3-20261201. push·병합·태그는 사용자/병합 조율 세션 지시 대기.
+  - Ruling: 최종 리뷰의 id() 키 존 면적 캐시 강한 참조 보강은 필수 아님으로 보류 — 모든 생성 경로가 `_zones_for`를 거쳐 안전 — 틀렸다면 존 재생성 경로가 늘 때 stale 면적(드문 경우).
+  - 새 QA 항목: BUG-070(P3, 기존 동작, 다중 클래스 타겟 전환·Undo 후 A→B→A 시 존 비율 달라짐 — 원본 코드에서도 재현, 이번 변경 무관), test_zone_edit_toolbar 일시 실패 관찰 1건.
+
+- **2026-12-01 — "1번 수정"(테스트 오염 + BUG-070)**: 사용자 지시("1번 수정, 2번 진행") → 브랜치 `fix/zone-bug070-test-isolation-20261201`(base 947b208) → implementer #1 테스트 격리(`tests/conftest.py`, f02ff56: BUG-049·test_zone_edit_toolbar 일시 실패 근본원인 제거) → implementer #2 BUG-070 조사·수정(eb6a6ed: 이미지별 마지막 타겟 id 세션 기억, zone-v1.19.5) → 코드 리뷰 Approved(Important 없음) → verifier 통과(304 passed ×3, 단일 55단계 947b208과 동일, 다중 클래스 69단계 BUG-070 해소). 커밋 f02ff56..fcb9cb1. "2번 진행"은 병합 조율 세션에 전달(병합·태그는 조율 세션 절차, 이 세션은 통합 브랜치 불간섭).
+  - Ruling: BUG-049를 이번 격리 수정으로 Closed 처리(근본원인이 동일, 프로덕션 `_save_timer` 정리는 하지 않음) — 틀렸다면 앱 종료 시점 좀비 저장 가능성이 별도 이슈로 남음.
+  - Ruling: BUG-070의 앱 재시작 후 타겟 복원은 사이드카 스키마 변경이라 범위 밖, 알려진 한계로 둠(타겟 클래스 사실상 1개, BUG-069) — 사용자 결정 대기.
+  - Ruling: BUG-070 수정을 zone-v1.19.5로 분리(1.19.4는 동작 불변 성능 릴리스) — 틀렸다면 태그 계획만 조정하면 됨(사용자 결정 대기).
