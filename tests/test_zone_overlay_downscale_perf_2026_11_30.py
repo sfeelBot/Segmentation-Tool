@@ -115,3 +115,59 @@ def test_reblend_overlay_matches_legacy(tmp_path: Path, monkeypatch) -> None:
         assert np.array_equal(cm, result.class_map) and result.class_map is cm
     finally:
         tab.close()
+
+
+# ---- colorize_work_map 룩업 테이블화 ----
+
+def _legacy_colorize(cm: np.ndarray, cls_map: dict):
+    color_img = np.zeros((*cm.shape, 3), dtype=np.uint8)
+    for cid, cls in cls_map.items():
+        color_img[cm == cid] = cls.color
+    return color_img, cm != 0
+
+
+_CLS = {
+    1: ClassDef(1, "a", (255, 0, 0)),
+    3: ClassDef(3, "b", (0, 255, 0)),
+    200: ClassDef(200, "c", (1, 2, 3)),
+}
+
+
+def _rand_map(lo: int, hi: int, dtype) -> np.ndarray:
+    rng = np.random.default_rng(0)
+    return rng.integers(lo, hi + 1, size=(37, 53)).astype(dtype)
+
+
+@pytest.mark.parametrize("name,cm,cls_map", [
+    ("lut_int64_subset", _rand_map(0, 255, np.int64), _CLS),
+    ("ids_missing_from_cls_map", _rand_map(0, 5, np.int64), _CLS),
+    ("uint8", _rand_map(0, 255, np.uint8), _CLS),
+    ("negative_fallback", _rand_map(-3, 5, np.int64), {**_CLS, -2: ClassDef(-2, "n", (9, 9, 9))}),
+    ("over_255_fallback", _rand_map(0, 300, np.int64), {**_CLS, 299: ClassDef(299, "x", (7, 7, 7))}),
+    ("uint16", _rand_map(0, 300, np.uint16), _CLS),
+    ("float_fallback", _rand_map(0, 4, np.float32), _CLS),
+    ("empty_cls_map", _rand_map(0, 5, np.int64), {}),
+    ("int32_with_oob_key", _rand_map(0, 4, np.int32), {**_CLS, 1000: ClassDef(1000, "y", (4, 4, 4))}),
+])
+def test_colorize_work_map_matches_legacy(name, cm, cls_map) -> None:
+    color, fg = engine.colorize_work_map(cm, cls_map)
+    ref_color, ref_fg = _legacy_colorize(cm, cls_map)
+    assert color.dtype == np.uint8 and color.shape == (*cm.shape, 3)
+    assert np.array_equal(color, ref_color)
+    assert np.array_equal(fg, ref_fg)
+
+
+def test_colorize_work_map_lut_avoids_per_class_compare() -> None:
+    """LUT 경로는 맵 전체에 대한 클래스별 == 비교를 하지 않는다 (큰 cls_map도 비교 0회)."""
+    class Counting(np.ndarray):
+        eq_calls = 0
+        def __eq__(self, other):  # noqa: D105
+            Counting.eq_calls += 1
+            return np.ndarray.__eq__(self, other)
+        __hash__ = None
+
+    cm = _rand_map(0, 255, np.int64).view(Counting)
+    cls_map = {i: ClassDef(i, str(i), (i, i, i)) for i in range(1, 20)}
+    Counting.eq_calls = 0
+    engine.colorize_work_map(cm, cls_map)
+    assert Counting.eq_calls == 0

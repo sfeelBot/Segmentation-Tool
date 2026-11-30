@@ -676,6 +676,16 @@ def colorize_work_map(
 ) -> tuple[np.ndarray, np.ndarray]:
     """(color_img, foreground) — 이미 축소된 작업 배열을 클래스 색으로 칠한다."""
     h, w = class_map_work.shape
+    if class_map_work.dtype.kind in "iu" and class_map_work.size and (
+        class_map_work.dtype == np.uint8
+        or (class_map_work.min() >= 0 and class_map_work.max() <= 255)
+    ):
+        # 값이 0..255면 256행 룩업 테이블 한 번의 fancy indexing으로 색칠 (클래스별 == 불필요)
+        lut = np.zeros((256, 3), dtype=np.uint8)
+        for cid, cls in cls_map.items():
+            if 0 <= cid <= 255:
+                lut[cid] = cls.color
+        return lut[class_map_work], class_map_work != 0
     color_img = np.zeros((h, w, 3), dtype=np.uint8)
     for cid, cls in cls_map.items():
         color_img[class_map_work == cid] = cls.color
