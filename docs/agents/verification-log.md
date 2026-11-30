@@ -7843,3 +7843,8 @@ exec()` 인스턴스 호출이라 정적 `QMessageBox.question()` 모킹만으�
 - 대상: `perf/zone-postprocess-20261130` HEAD `eca0479`(55c40ff..eca0479), 기준 코드 = origin/feature/zone-analysis-tab(`git archive`로 스크래치에 풀어 비교).
 - pytest 237 passed / 1 failed(기존 test_zone_step_indicator), `a.zone.json` 삭제. 20MP 합성 골든 패스(로드→브러시 3→지우개 2→블랍 삭제 4→Undo 6→브러시→threshold 30/70/50→삭제→B 전환(사이드카 없음)→복귀→불투명도→F키→새 탭 사이드카 복원) 38단계: 전/후 존 비율·마스크 해시·오버레이 해시·캔버스 픽셀 해시 전부 동일, 예외 0. bench_after 재실행: 설계 "결과" 표 대비 ±25% 이내(저장 기준선보다는 모두 빠름). release.ini 1.19.2, CHANGELOG zone-v1.19.2, generate_version_info 정상. `python main.py` 12초 기동 정상(조작은 못 함).
 - 신규 버그 없음. 못 한 것: 실제 창 마우스 육안 조작, 실제 녹 이미지.
+
+## 2026-11-30 — zone-v1.19.3 후처리 편집 성능 2차 검증 (통과)
+- 대상: `perf/zone-postprocess-2-20261130` HEAD `f277147`(f8767c0..f277147). 기준 = origin/feature/zone-analysis-tab(1377ebb)를 `git archive`로 스크래치(zone-verify\base2)에 풀어 비교.
+- pytest 276 passed / 1 failed(기존 test_zone_step_indicator), `a.zone.json` 삭제. 골든 패스 스크립트(golden2.py: 블랍 통계 repr 비교 추가) 단일 클래스 38단계·다중 클래스(타겟 전환 포함) 50단계: 전/후 존 비율·마스크 해시·오버레이 QImage 해시·캔버스 pixmap 해시·블랍 통계(중심점 포함) 전부 동일, 예외 0. bench_after2 재실행: 설계 결과표 ±25% 이내, 1차보다 모두 빠름. release.ini 1.19.3, CHANGELOG zone-v1.19.3, generate_version_info 성공. `python main.py` 12초 기동 정상(오류 0).
+- 신규 버그 없음. 못 한 것: 실제 창 마우스 육안 조작, 실제 녹 이미지, 사이드카 없는 이미지 B는 원이 없어 존/블랍 통계가 빈 값(비교 대상 아님).

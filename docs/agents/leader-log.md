@@ -2149,3 +2149,8 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
 - **2026-11-30 — zone 후처리 성능 개선(SDD)**: 사용자 요청(라벨링·zone 후처리 편집이 느림) → 계측 에이전트 2개(main/zone, 코드 무수정) → 사용자가 zone 우선 선택 → 설계(`docs/superpowers/specs/2026-11-30-zone-postprocess-perf-design.md`)·계획 승인 → SDD Task 1~5(작업별 리뷰, 최종 리뷰 + 수정 wave 1회 + 재리뷰) → verifier 통과(골든 패스 38단계 전/후 동일, 수치 ±25% 재현). 커밋 55c40ff..eca0479. 싱크 PR #42 머지(사용자 승인).
   - Ruling: 설계 2.4항목(`set_blob_data` 캐시 무효화)을 계획에서 제외 — 효과 불분명한 추측성 변경 — 틀렸다면 웜 전환 목표(150ms) 미달(실측 407~484ms). 재측정 후 별도 판단.
   - 사고 기록: PR #42 머지 시 `leader-log.md`에 충돌 마커 6줄이 남아 있었음(해결 스크립트가 실제로 실행되지 않았는데 확인하지 못함). 이 브랜치에서 마커만 제거.
+
+- **2026-11-30 — zone 후처리 성능 2차(SDD, zone-v1.19.3)**: 사용자 요청("zone 영역 더 줄여") → 저사양 대응 범위는 사용자가 철회 → 설계(`…-round2-design.md`)·계획 6작업 → SDD(Task 1 테스트만, 2 `zone_blob_stats` bbox 크롭(중심점 비트 동일성 수정 라운드 1회), 3 색칠 LUT, 4 `_orig_small_cache` 3칸 LRU, 5 threshold 블랍 표 캐시, 6 재측정·버전) → 최종 리뷰(Yes, Critical/Important 없음) → verifier 통과(단일 38단계·다중 클래스 50단계 원본과 동일, 벤치 ±25% 재현). 커밋 f8767c0..f277147. push·PR은 사용자 확인 대기.
+  - Ruling: 1차 설계의 "set_state 이중 recompute" 가설이 틀렸음(두 번째는 `_suppress_recompute` 조기 반환) — Task 1을 회귀 테스트만으로 종결, 실제 병목은 Task 4(재디코딩) — 틀렸다면 웜 전환 개선 근거 약화(실측 407→185ms로 확인됨).
+  - Ruling: 최종 리뷰의 선택적 Minor(이미지 제거 시 `_orig_small_cache` 정리, 메모리 문서 문구, 설계 문서 `refilter(247ms)` 문구, 테스트 print/파일핸들)는 수정 wave 없이 보류 — 머지 차단 아님 — 틀렸다면 드문 경로에서 오래된 픽셀 가능(이전부터 있던 동작).
+  - 남은 병목(최종 리뷰): 오버레이 재합성(`_blend` 약34ms+`colorize_work_map` 약21ms), 이미지 전환 시 `_zones_for` 20MP 존 마스크 재생성 약44ms, `zone_blob_stats` 약23ms.
