@@ -190,12 +190,23 @@ def apply_edits(
     return ai_mask, apply_manual_strokes(final, manual_strokes[start:])
 
 
-def zone_stats(zone_mask: np.ndarray, target_class_mask: np.ndarray) -> float:
-    """존 마스크 면적 대비 타겟 클래스(AND) 픽셀 비율(%)."""
-    area = np.count_nonzero(zone_mask)   # bool 전용(D13) — 정수 마스크 sum과 의미가 다름
+def zone_stats(
+    zone_mask: np.ndarray, target_class_mask: np.ndarray, zone_area: int | None = None,
+) -> float:
+    """존 마스크 면적 대비 타겟 클래스(AND) 픽셀 비율(%).
+
+    `zone_area`는 호출부가 캐시한 `np.count_nonzero(zone_mask)`(같은 값이어야 함).
+    분자는 타겟 마스크의 bbox 안에서만 AND한다 — 밖은 어차피 0이라 결과 동일."""
+    area = np.count_nonzero(zone_mask) if zone_area is None else zone_area   # bool 전용(D13) — 정수 마스크 sum과 의미가 다름
     if area == 0:
         return 0.0
-    hit = np.count_nonzero(zone_mask & target_class_mask)
+    rows = np.flatnonzero(target_class_mask.any(axis=1))
+    if rows.size == 0:
+        hit = 0
+    else:
+        cols = np.flatnonzero(target_class_mask.any(axis=0))
+        sl = (slice(rows[0], rows[-1] + 1), slice(cols[0], cols[-1] + 1))
+        hit = np.count_nonzero(zone_mask[sl] & target_class_mask[sl])
     return hit / area * 100.0
 
 

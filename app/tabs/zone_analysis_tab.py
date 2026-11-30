@@ -278,6 +278,7 @@ class ZoneAnalysisTab(QWidget):
         self._labels_cache: tuple | None = None       # (mask_key, labels)
         self._blob_stats_cache: tuple | None = None   # ((mask_key, circles_key), [ZoneBlobStat])
         self._zones_cache: tuple | None = None        # ((circles_key, (h, w)), [Zone])
+        self._zone_areas: dict[int, int] = {}          # id(zone.mask) -> 면적, _zones_cache와 같은 수명
         # perf D4: 오버레이 색칠 레이어 / 축소 원본 / 최종 오버레이 1칸 캐시(2.4절)
         self._layer_cache: tuple | None = None        # (layer_key, class_map 참조, color_img, fg, (w, h))
         self._orig_small_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()   # (path, (w, h)) -> orig_np, 3칸 LRU
@@ -1459,7 +1460,15 @@ class ZoneAnalysisTab(QWidget):
             for z in zones:
                 z.mask.setflags(write=False)
             self._zones_cache = (key, zones)
+            self._zone_areas = {}
         return list(self._zones_cache[1])
+
+    def _zone_area(self, zone: Zone) -> int:
+        """존 마스크 면적(20MP count_nonzero) — 존 객체와 같은 수명으로 캐시(`_zones_for`가 재구성 시 비움)."""
+        key = id(zone.mask)
+        if key not in self._zone_areas:
+            self._zone_areas[key] = int(np.count_nonzero(zone.mask))
+        return self._zone_areas[key]
 
     def _current_target_mask(self) -> np.ndarray | None:
         return self._ai_and_final_masks()[1]
@@ -1547,7 +1556,7 @@ class ZoneAnalysisTab(QWidget):
         if zones is None:
             return []
         target_mask = self._current_target_mask()
-        return [(zone.name, zone_stats(zone.mask, target_mask)) for zone in zones]
+        return [(zone.name, zone_stats(zone.mask, target_mask, self._zone_area(zone))) for zone in zones]
 
     def _compute_zone_blob_rows(self, zones: list[Zone] | None = None) -> list[tuple[str, ZoneBlobStat]]:
         """R3 — 단일 이미지 Excel 내보내기용 (이미지파일명, ZoneBlobStat) 목록."""
