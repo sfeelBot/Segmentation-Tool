@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -53,6 +54,16 @@ def _open_valid(paths: tuple[Path, Path, Path], key: dict):
     return rgb, mask
 
 
+def _open_valid_retry(paths, key, tries: int = 20):
+    """동시 생성 중 다른 스레드의 os.replace 와 겹치면 일시적으로 열기 실패 — 짧게 재시도."""
+    for i in range(tries):
+        hit = _open_valid(paths, key)
+        if hit is not None:
+            return hit
+        time.sleep(0.01 * (i + 1) / 4)
+    return None
+
+
 def _atomic_write(dst: Path, writer: Callable[[Path], None]) -> None:
     tmp = dst.with_name(f"{dst.name}.tmp.{os.getpid()}.{threading.get_ident()}")
     try:
@@ -93,11 +104,11 @@ def get_arrays(
                 json.dumps({**key, "h": h, "w": w}), encoding="utf-8"))
         except OSError:
             # Windows: 다른 스레드/워커가 이미 mmap 중인 파일은 교체 불가 — 유효하면 그걸 쓴다
-            hit = _open_valid(paths, key)
+            hit = _open_valid_retry(paths, key)
             if hit is None:
                 raise
             return hit
-        hit = _open_valid(paths, key)
+        hit = _open_valid_retry(paths, key)
         if hit is None:
             raise CacheUnavailable(f"캐시 검증 실패: {img_path}")
         return hit
