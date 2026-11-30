@@ -5,7 +5,7 @@ import os
 import queue
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,16 +29,28 @@ _VAL_CACHE_BYTES = 64 * 1024 * 1024
 _BATCH_SIGNAL_INTERVAL_SECONDS = 0.1
 
 
-def _tune_cpu(model: nn.Module, device: torch.device) -> None:
+def _tune_cpu(model: nn.Module, device: torch.device) -> Callable[[], None]:
     """CPU 학습 속도 튜닝(결과 동일): 논리 코어 전부 사용 + channels_last. CUDA 에서는 아무것도 안 한다.
 
     실측(attention_unet, batch 4, 512², 6코어/12스레드): 4.46s → 2.4~2.5s/step (-45%).
     기본 스레드 수는 물리 코어 수(6)라 논리 코어(12)를 쓰도록 올리고, 모델을 channels_last 로 둔다.
+    반환값: 스레드 수와 모델 메모리 포맷을 원복하는 함수(프로세스 전역/공유 모델이라 반드시 호출).
     """
     if device.type != "cpu":
-        return
-    torch.set_num_threads(os.cpu_count() or torch.get_num_threads())
-    model.to(memory_format=torch.channels_last)
+        return lambda: None
+    prev = torch.get_num_threads()
+
+    def restore() -> None:
+        torch.set_num_threads(prev)
+        model.to(memory_format=torch.contiguous_format)
+
+    torch.set_num_threads(os.cpu_count() or prev)
+    try:
+        model.to(memory_format=torch.channels_last)
+    except BaseException:
+        restore()
+        raise
+    return restore
 
 
 def _prefetch(loader: Iterable, depth: int = 2) -> Iterator:
@@ -201,6 +213,13 @@ class TrainerWorker(QThread):
         )
 
     def _train(self) -> None:
+        self._cpu_restore = lambda: None
+        try:
+            self._train_impl()
+        finally:
+            self._cpu_restore()
+
+    def _train_impl(self) -> None:
         cfg    = self._cfg
         self.stage_changed.emit("device")
         _stage_t0 = time.perf_counter()
@@ -300,7 +319,7 @@ class TrainerWorker(QThread):
         _stage_t0 = time.perf_counter()
         try:
             model = self._model.to(device)
-            _tune_cpu(model, device)
+            self._cpu_restore = _tune_cpu(model, device)
         except Exception as e:
             log.exception("모델을 디바이스로 이동 실패")
             raise RuntimeError(
