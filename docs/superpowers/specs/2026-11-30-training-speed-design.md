@@ -95,3 +95,16 @@ GPU 는 **연산 한계(compute-bound)**: batch 1/4/8 = 32/111/211ms(샘플당 �
 - 결정 규칙: epoch 2·3 평균 data/total = (3.78+3.33)/(25.10+24.51) = **14.3% ≥ 5%** → `trainer._prefetch`(깊이 2 백그라운드 스레드) 도입.
 - 재측정: epoch 2·3 평균 total 24.81s → 21.26s (**-14.3%**, 기준 3% 초과 → 유지). data 3.56s → 0.04s.
 - workers=2 는 total 21.33s(-14.0%)로 프리페치(workers=0)와 거의 같다. 이 계획에서는 `num_workers` 기본값을 바꾸지 않는다(프리페치만으로 같은 이득).
+
+### Task 4: GPU 하이브리드 레이아웃 스파이크 (실제 attention_unet, fp16 AMP+GradScaler+Adam, batch 4, 512², 60스텝, 워밍업 12, 2회 반복)
+
+| 변형 | ms/batch (1회, 2회) | vs NCHW | 첫 스텝 loss (rtol=1e-3 일치) |
+|---|---|---|---|
+| a. NCHW (현재) | 102.9, 103.0 | 기준 | 0.728664 |
+| c. 하이브리드: Conv+ConvT 가중치 NHWC, conv 입력 pre-hook NHWC, BN 입력 pre-hook NCHW | 112.5, 112.8 | +9.4% (느림) | 동일 |
+| d. BN pre-hook 만(conv 입력 변환 없음) | 119.4, 119.6 | +16% (느림) | 동일 |
+| e. Conv2d 만 NHWC | 115.4, 115.6 | +12% (느림) | 동일 |
+| f. ConvTranspose2d 만 NHWC | 106.3, 106.6 | +3% (느림) | 동일 |
+| b. 모델 전체 channels_last | 494.1, 494.6 | 4.8배 (느림) | 동일 |
+
+**하이브리드 레이아웃 미채택(측정: a=103.0 ms, c=112.7 ms).** 합성곱 NHWC 이득보다 BN 전후 레이아웃 변환 비용이 더 커서 모든 변형이 NCHW 보다 느리다. 코드 변경 없음(`perf_layout.py` 미작성). loss 는 모든 변형에서 일치했으나 속도 기준(≥8% 개선) 미달.
