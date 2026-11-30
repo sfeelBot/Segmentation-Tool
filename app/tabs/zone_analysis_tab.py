@@ -282,6 +282,8 @@ class ZoneAnalysisTab(QWidget):
         self._layer_cache: tuple | None = None        # (layer_key, class_map 참조, color_img, fg, (w, h))
         self._orig_small_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()   # (path, (w, h)) -> orig_np, 3칸 LRU
         self._overlay_cache: tuple | None = None      # ((layer_key, opacity), class_map 참조, QImage)
+        # perf 2026-12-01: 직전 합성 — 같은 축소 원본 객체·opacity면 바뀐 영역만 재합성(자체 비교로 무효화)
+        self._blend_state: engine.BlendState | None = None
         # 보정용 축소 class_map 1칸 캐시 — (id(class_map), class_map 참조, 축소본). 읽기 전용으로만 쓴다.
         self._small_class_map_cache: tuple[int, np.ndarray, np.ndarray] | None = None
         # BUG-040 후속: 원본 디코드(Image.open+convert)+썸네일(thumbnail) 결과를
@@ -1318,9 +1320,9 @@ class ZoneAnalysisTab(QWidget):
                         _, color_img, fg, size = engine._colorize_layer(class_map, cls_map)
                     self._layer_cache = (layer_key, class_map, color_img, fg, size)
                 _, _, color_img, fg, (w, h) = self._layer_cache
-                overlay_img = engine._blend(
+                overlay_img, self._blend_state = engine.blend_incremental(
                     self._resized_original(self._image_path, (w, h)), color_img, fg,
-                    self._overlay_opacity, w, h,
+                    self._overlay_opacity, w, h, self._blend_state,
                 )
                 self._overlay_cache = (full_key, class_map, overlay_img)
             self._last_result.overlay_image = overlay_img

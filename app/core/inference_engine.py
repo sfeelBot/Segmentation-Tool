@@ -4,6 +4,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -751,14 +752,73 @@ def _blend(
     opacity: float, w: int, h: int,
 ) -> QImage:
     """(w, h)로 축소한 원본(BILINEAR, uint8 RGB) 위에 색칠 레이어를 opacity로 블렌드."""
+    return _to_qimage(_blend_array(orig_np, color_img, foreground, opacity), w, h)
+
+
+def _blend_array(
+    orig_np: np.ndarray, color_img: np.ndarray, foreground: np.ndarray, opacity: float,
+) -> np.ndarray:
+    """`_blend`의 픽셀 연산 — 화소별 함수라 부분 영역에 적용해도 전체 결과의 같은 영역과 동일."""
     blended = orig_np.copy()
     blended[foreground] = (
         orig_np[foreground] * (1 - opacity) + color_img[foreground] * opacity
     ).clip(0, 255).astype(np.uint8)
+    return blended
 
-    qimg = QImage(
-        blended.tobytes(), w, h,
-        w * 3,
-        QImage.Format.Format_RGB888,
-    )
-    return qimg
+
+def _to_qimage(blended: np.ndarray, w: int, h: int) -> QImage:
+    # tobytes() 사본 — QImage가 이후 바뀔 수 있는 배열 버퍼를 참조하지 않게 한다.
+    return QImage(blended.tobytes(), w, h, w * 3, QImage.Format.Format_RGB888)
+
+
+class BlendState(NamedTuple):
+    """직전 증분 합성 입력·결과(배열은 읽기 전용 사본, orig_np는 호출자 객체 참조)."""
+    orig_np: np.ndarray
+    opacity: float
+    color_img: np.ndarray
+    foreground: np.ndarray
+    blended: np.ndarray
+
+
+def _frozen(a: np.ndarray) -> np.ndarray:
+    a = a.copy()
+    a.setflags(write=False)
+    return a
+
+
+def blend_incremental(
+    orig_np: np.ndarray, color_img: np.ndarray, foreground: np.ndarray,
+    opacity: float, w: int, h: int, prev: BlendState | None,
+) -> tuple[QImage, BlendState]:
+    """`_blend`와 바이트 동일한 QImage — 직전과 같은 `orig_np` 객체·opacity·shape면
+    바뀐 화소의 bbox만 다시 합성한다. 그 외에는 전체 합성으로 폴백.
+
+    ponytail: `orig_np` 동일성은 객체 `is`로만 본다 — 호출자가 같은 배열을 제자리 수정하면
+    감지하지 못한다(Zone 탭의 축소 원본은 읽기 전용 캐시라 해당 없음)."""
+    if (
+        prev is not None and prev.orig_np is orig_np and prev.opacity == opacity
+        and prev.color_img.shape == color_img.shape == orig_np.shape
+        and prev.foreground.shape == foreground.shape == orig_np.shape[:2]
+    ):
+        # 행·열 축약만 쓴다 — (h,w,3)의 any(axis=2)는 20ms대로 느리다.
+        ch_c = color_img != prev.color_img
+        ch_f = foreground != prev.foreground
+        hh, ww = foreground.shape
+        rows = np.flatnonzero(ch_c.reshape(hh, -1).any(axis=1) | ch_f.any(axis=1))
+        if rows.size == 0:
+            return _to_qimage(prev.blended, w, h), prev
+        cols = np.flatnonzero(ch_c.any(axis=0).any(axis=1) | ch_f.any(axis=0))
+        y0, y1, x0, x1 = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+        if (y1 - y0) * (x1 - x0) * 2 <= hh * ww:
+            blended = prev.blended.copy()
+            blended[y0:y1, x0:x1] = _blend_array(
+                orig_np[y0:y1, x0:x1], color_img[y0:y1, x0:x1],
+                foreground[y0:y1, x0:x1], opacity,
+            )
+            blended.setflags(write=False)
+            state = BlendState(orig_np, opacity, _frozen(color_img), _frozen(foreground), blended)
+            return _to_qimage(blended, w, h), state
+    blended = _blend_array(orig_np, color_img, foreground, opacity)
+    blended.setflags(write=False)
+    state = BlendState(orig_np, opacity, _frozen(color_img), _frozen(foreground), blended)
+    return _to_qimage(blended, w, h), state
