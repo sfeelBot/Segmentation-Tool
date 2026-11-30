@@ -1,6 +1,7 @@
 """추론 엔진 — 체크포인트 로드, 전처리, 포워드 패스, 마스크 컬러화."""
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -539,23 +540,7 @@ def _compute_blobs_and_filter(
     name_by_id = {c.class_id: c.name for c in classes}
     blob_id = 1
 
-    for cid in (int(c) for c in np.unique(class_map)):
-        if cid == 0:
-            continue
-        mask = (class_map == cid).astype(np.uint8)
-        n_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
-        if n_labels <= 1:
-            continue
-
-        # per-blob mean confidence — 라벨별 O(H×W) 부울 인덱싱 대신 bincount로 전체 픽셀을
-        # 한 번씩만 훑는다. min/max는 채택된 blob만 그 bbox 안에서 구한다(아래) — 전체 픽셀
-        # ufunc.at 산포가 느렸다(zone perf D7, 결과 동일).
-        flat_labels = labels.ravel()
-        flat_conf   = confidence_map.ravel().astype(np.float64)
-        cnt = np.bincount(flat_labels, minlength=n_labels)
-        sum_conf = np.bincount(flat_labels, weights=flat_conf, minlength=n_labels)
-        mean_per_label = sum_conf / np.maximum(cnt, 1)
-
+    for cid, n_labels, labels, stats, centroids, mean_per_label in _blob_table(class_map, confidence_map):
         reject_labels: list[int] = []
         for lbl in range(1, n_labels):   # 0 = 배경 라벨
             pixel_count = int(stats[lbl, cv2.CC_STAT_AREA])
@@ -591,9 +576,65 @@ def _compute_blobs_and_filter(
         if reject_labels:
             if filtered is class_map:
                 filtered = class_map.copy()
-            filtered[np.isin(labels, reject_labels)] = 0
+            reject_lut = np.zeros(n_labels, dtype=bool)
+            reject_lut[reject_labels] = True
+            filtered[reject_lut[labels]] = 0   # np.isin과 같은 마스크, 정렬 없는 룩업
 
     return filtered, blobs
+
+
+# perf 2026-11-30 T5: threshold(min_confidence/min_pixel_size)와 무관한 클래스별 블랍 표
+# (연결요소 라벨·stats·중심점·bincount 평균 신뢰도)를 마지막 입력 1쌍에 대해 캐시한다.
+# 키는 두 배열 객체의 `is` 동일성이고 값이 두 배열의 강한 참조를 쥐어 id 재사용이 없다.
+# 같은 배열 객체를 호출 사이에 in-place 수정하는 사용은 지원하지 않는다(호출부는
+# InferenceResult.raw_class_map/confidence_map을 읽기만 한다). 워커 스레드(추론 QThread)와
+# GUI 스레드가 함께 부르므로 슬롯 읽기/쓰기는 락으로 보호하고, 표 자체는 읽기 전용이다.
+_blob_table_lock = threading.Lock()
+_blob_table_cache: tuple[np.ndarray, np.ndarray, list[tuple]] | None = None
+
+
+def _blob_table(class_map: np.ndarray, confidence_map: np.ndarray) -> list[tuple]:
+    """[(cid, n_labels, labels, stats, centroids, mean_per_label)] — 배경·빈 클래스 제외, cid 오름차순."""
+    global _blob_table_cache
+    with _blob_table_lock:
+        cached = _blob_table_cache
+    if cached is not None and cached[0] is class_map and cached[1] is confidence_map:
+        return cached[2]
+
+    table: list[tuple] = []
+    flat_conf: np.ndarray | None = None
+    for cid in _present_class_ids(class_map):
+        if cid == 0:
+            continue
+        mask = (class_map == cid).view(np.uint8)
+        n_labels, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        if n_labels <= 1:
+            continue
+        # per-blob mean confidence — 라벨별 O(H×W) 부울 인덱싱 대신 bincount로 전체 픽셀을
+        # 한 번씩만 훑는다. min/max는 채택된 blob만 그 bbox 안에서 구한다 — 전체 픽셀
+        # ufunc.at 산포가 느렸다(zone perf D7, 결과 동일).
+        if flat_conf is None:
+            flat_conf = confidence_map.ravel().astype(np.float64)
+        flat_labels = labels.ravel()
+        cnt = np.bincount(flat_labels, minlength=n_labels)
+        sum_conf = np.bincount(flat_labels, weights=flat_conf, minlength=n_labels)
+        mean_per_label = sum_conf / np.maximum(cnt, 1)
+        for arr in (labels, stats, centroids, mean_per_label):
+            arr.flags.writeable = False
+        table.append((cid, n_labels, labels, stats, centroids, mean_per_label))
+
+    with _blob_table_lock:
+        _blob_table_cache = (class_map, confidence_map, table)
+    return table
+
+
+def _present_class_ids(class_map: np.ndarray) -> list[int]:
+    """np.unique(class_map)와 같은 오름차순 id 목록 — 작은 음 아닌 정수면 bincount로 빠르게."""
+    if class_map.size and np.can_cast(class_map.dtype, np.intp):
+        lo, hi = int(class_map.min()), int(class_map.max())
+        if lo >= 0 and hi < 65536:
+            return [int(c) for c in np.flatnonzero(np.bincount(class_map.ravel()))]
+    return [int(c) for c in np.unique(class_map)]
 
 
 def _pick_device() -> torch.device:
