@@ -7495,3 +7495,8 @@ https://claude.ai/artifact/QtHRaDD66quSef2PbMpQPW).
 
 ## 2026-12-01 implementer — zone 테스트 사이드카 오염(cwd a.zone.json) 격리
 - tests/conftest.py autouse fixture로 test_zone_*/test_github_issue_23 cwd를 tmp_path로 격리. 상태: 완료(검증 필요)
+
+## 2026-12-01 implementer — BUG-070 다중 클래스 타겟 전환 후 A→B→A 복원 불일치
+- 시작: 원인 규명(systematic-debugging) → 회귀 테스트 → 최소 수정. 진행중
+- 원인: `_setup_target_classes()`가 이미지 전환마다 콤보를 clear 후 다시 채워 항상 index 0(첫 클래스)로 돌아감. 사이드카에는 타겟 id가 없어 클래스 2 기준 편집이 클래스 1 마스크에 적용됨. 단일 클래스 이미지는 콤보를 안 써 영향 없음.
+- 수정 eb6a6ed: `_target_choice`(이미지별 마지막 타겟 id, 세션 메모리)로 콤보 복원, 재추론·목록 제거 시 삭제. 회귀 테스트 tests/test_zone_target_class_restore_bug070.py(수정 전 실패 1==2 확인). pytest 304 passed(신규 포함). golden3 multi: "A restored" 19.27%→26.39%(전환 직전과 일치), single 55단계 수정 전과 동일. release.ini 1.19.5, CHANGELOG `[zone-v1.19.5]`, generate_version_info 정상. 남은 한계: 앱 재시작 후에는 첫 클래스부터(사이드카 스키마 변경 필요). 상태: 구현 완료 — 리뷰와 검증 필요.
