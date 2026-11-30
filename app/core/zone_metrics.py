@@ -246,18 +246,24 @@ def zone_blob_stats(
     "R3" 판단 2). 교집합이 전혀 없으면(100% 수동 blob) `ai_score=None`.
     zone 배정은 blob 중심점(centroid) 기준(스펙 판단 3).
     """
-    labels, stats, centroids = compute_blob_labels(final_mask)
+    h, w = final_mask.shape
+    # final_mask 밖의 ai 픽셀은 라벨 0(배경)이라 점수에 쓰이지 않는다 -> final_mask의
+    # bbox만 잘라 라벨링·집계한다(20MP 전체 라벨링/float64 변환 회피). 크롭 안에서도
+    # 라벨 번호는 래스터 순서 그대로라 전체 이미지 기준과 같다.
+    rows = np.flatnonzero(final_mask.any(axis=1))
+    if rows.size == 0:
+        return []
+    cols = np.flatnonzero(final_mask.any(axis=0))
+    y0, y1, x0, x1 = int(rows[0]), int(rows[-1]) + 1, int(cols[0]), int(cols[-1]) + 1
+    labels, stats, centroids = compute_blob_labels(final_mask[y0:y1, x0:x1])
     n_labels = stats.shape[0]
 
-    flat_labels = labels.ravel()
-    ai_flat = ai_mask.ravel()
-    conf_flat = confidence_map.ravel().astype(np.float64)
-    ai_labels = flat_labels[ai_flat]
-    ai_conf = conf_flat[ai_flat]
+    ai_crop = ai_mask[y0:y1, x0:x1]
+    ai_labels = labels[ai_crop]
+    ai_conf = confidence_map[y0:y1, x0:x1][ai_crop].astype(np.float64)
     ai_cnt = np.bincount(ai_labels, minlength=n_labels)
     ai_sum = np.bincount(ai_labels, weights=ai_conf, minlength=n_labels)
 
-    h, w = final_mask.shape
     results: list[ZoneBlobStat] = []
     for lbl in range(1, n_labels):   # 0 = 배경
         pixel_count = int(stats[lbl, cv2.CC_STAT_AREA])
@@ -267,6 +273,8 @@ def zone_blob_stats(
         ai_score = float(ai_sum[lbl] / cnt) if cnt > 0 else None
 
         cx, cy = centroids[lbl]
+        cx += x0   # 원 좌표계로 복원
+        cy += y0
         px = min(max(int(round(cx)), 0), w - 1)
         py = min(max(int(round(cy)), 0), h - 1)
         zone_name = "미분류"   # 가장 큰 원 밖("바깥쪽" 존, 2026-10-30 제거)이거나 수동 그리기로
@@ -283,8 +291,8 @@ def zone_blob_stats(
             ai_score=ai_score,
             centroid_x=float(cx),
             centroid_y=float(cy),
-            bbox_x=int(stats[lbl, cv2.CC_STAT_LEFT]),
-            bbox_y=int(stats[lbl, cv2.CC_STAT_TOP]),
+            bbox_x=int(stats[lbl, cv2.CC_STAT_LEFT]) + x0,
+            bbox_y=int(stats[lbl, cv2.CC_STAT_TOP]) + y0,
             bbox_w=int(stats[lbl, cv2.CC_STAT_WIDTH]),
             bbox_h=int(stats[lbl, cv2.CC_STAT_HEIGHT]),
         ))
