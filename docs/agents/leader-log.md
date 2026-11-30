@@ -2167,3 +2167,20 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
   - Ruling: 1차 설계의 "set_state 이중 recompute" 가설이 틀렸음(두 번째는 `_suppress_recompute` 조기 반환) — Task 1을 회귀 테스트만으로 종결, 실제 병목은 Task 4(재디코딩) — 틀렸다면 웜 전환 개선 근거 약화(실측 407→185ms로 확인됨).
   - Ruling: 최종 리뷰의 선택적 Minor(이미지 제거 시 `_orig_small_cache` 정리, 메모리 문서 문구, 설계 문서 `refilter(247ms)` 문구, 테스트 print/파일핸들)는 수정 wave 없이 보류 — 머지 차단 아님 — 틀렸다면 드문 경로에서 오래된 픽셀 가능(이전부터 있던 동작).
   - 남은 병목(최종 리뷰): 오버레이 재합성(`_blend` 약34ms+`colorize_work_map` 약21ms), 이미지 전환 시 `_zones_for` 20MP 존 마스크 재생성 약44ms, `zone_blob_stats` 약23ms.
+
+## 2026-12-01 — 병합 조율 세션: zone 계열 3개 브랜치 통합 (merge/zone-integration-20261201)
+
+사용자 요청: 여러 세션의 작업을 병합하고, 세션별 메시지 수신·충돌 감시·충돌 해결을 맡는다. 충돌 감시는
+`git merge-tree` 기반 Monitor로 수행(main 계열: main·perf/training-speed / zone 계열: zone·r-save·zone-perf).
+초기에 `feature/r-save-result-images`를 main 계열로 잘못 분류해 오탐 4건이 났고(release.ini
+`zone-v1.19.1`·공통 조상 b99419b로 zone 계열임을 확인), 그룹을 정정했다.
+
+- 세션 보고 수신: R-save(7574172..7439693, 검증 통과), ui 병목(perf/zone-postprocess-3 = zone-v1.19.4,
+  ①②③ 스택·verifier 진행 중, ① PR #43 별도 오픈), 학습속도(perf/training-speed-20261130 v1.13.4,
+  검증 통과·병합 보류 — continual training 이후 재결정).
+- 통합: 별도 워크트리 `D:\segmentation model-merge`에서 origin/feature/zone-analysis-tab → r-save →
+  zone-postprocess-3 순으로 병합. 충돌은 leader-log.md·verification-log.md뿐이며 양쪽 항목 보존으로 해결.
+- 검증: 246 passed, 수집 오류 7건은 QtTest/QtSvg DLL 환경 문제(6개 파일 단독 통과, zone-layout-compact는
+  병합 전 zone에서도 동일 오류). 앱 구동 검증은 미실시.
+- 외부 액션: push·tag·main 병합 없음. 미해결: 통합 브랜치 반영 방식, zone-postprocess-3 verifier 결과 대기,
+  main 작업 폴더의 출처 불명 미커밋 변경(dataset.py·trainer.py 등).
