@@ -79,6 +79,66 @@ def test_no_result_does_not_fill_small_cache(tmp_path: Path):
     tab = ZoneAnalysisTab()
     try:
         tab._on_list_image_selected(p)
-        assert tab._orig_small_cache is None
+        assert len(tab._orig_small_cache) == 0
     finally:
         tab.close()
+
+
+def _make_images(tmp_path: Path, n: int, w: int = 120, h: int = 80):
+    paths = []
+    for i in range(n):
+        p = tmp_path / f"img{i}.png"
+        Image.fromarray(np.full((h, w, 3), 10 + i * 40, dtype=np.uint8)).save(str(p))
+        paths.append(p)
+    return paths
+
+
+def test_resized_original_lru_three_entries(tmp_path: Path):
+    a, b, c, d = _make_images(tmp_path, 4)
+    size = (60, 40)
+    tab = ZoneAnalysisTab()
+    try:
+        real_open = Image.open
+        with patch("app.tabs.zone_analysis_tab.Image.open", side_effect=real_open) as mock_open:
+            arrs = {p: tab._resized_original(p, size) for p in (a, b, c)}
+            assert mock_open.call_count == 3
+            for p in (a, b, c, a, b):   # 재방문은 디코딩 0회
+                tab._resized_original(p, size)
+            assert mock_open.call_count == 3
+            tab._resized_original(d, size)   # 4번째 — 가장 오래된(c: a,b 재방문 뒤) 제거
+            assert mock_open.call_count == 4
+            tab._resized_original(a, size)
+            tab._resized_original(b, size)
+            tab._resized_original(d, size)
+            assert mock_open.call_count == 4
+            tab._resized_original(c, size)   # 밀려난 c만 재디코딩
+            assert mock_open.call_count == 5
+        assert len(tab._orig_small_cache) == 3
+        for p, arr in arrs.items():
+            assert not arr.flags.writeable
+            assert int(arr[0, 0, 0]) == int(np.array(real_open(str(p)).convert("RGB"))[0, 0, 0])
+        assert not np.array_equal(arrs[a], arrs[b])
+    finally:
+        tab.close()
+
+
+def test_warm_switch_no_decode_and_no_refilter(tmp_path: Path):
+    a, b, c = _make_images(tmp_path, 3)
+    tab = ZoneAnalysisTab()
+    try:
+        for p in (a, b, c):
+            tab._results[p] = _result_for(120, 80)
+        for p in (a, b, c):   # 첫 방문(콜드)
+            tab._on_list_image_selected(p)
+        real_open = Image.open
+        with patch("app.tabs.zone_analysis_tab.Image.open", side_effect=real_open) as mock_open, \
+                patch("app.tabs.zone_analysis_tab.engine.refilter", wraps=engine.refilter) as mock_refilter:
+            for p in (a, b, a, b, c, a):
+                tab._on_list_image_selected(p)
+            assert mock_open.call_count == 0
+            print("warm refilter calls:", mock_refilter.call_count)
+            assert mock_refilter.call_count == 0
+    finally:
+        tab.close()
+        for p in (a, b, c):
+            Path(p.stem + ".zone.json").unlink(missing_ok=True)

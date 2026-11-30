@@ -87,6 +87,8 @@ _PREVIEW_MAX_DIM = 2048
 _TARGET_CACHE_MAX = 20
 # BUG-040 후속: _preview_cache LRU 상한(썸네일 최대 2048x2048x3 ≈ 12.6MB/장 — _target_cache와 동일 패턴)
 _PREVIEW_CACHE_MAX = 20
+# 축소 원본(≤2048px RGB ≈ 12.6MB/장) 캐시 상한 — 웜 전환 시 20MP 재디코딩 회피
+_ORIG_SMALL_CACHE_MAX = 3
 # BUG-040 후속: _detected_ids_cache는 정수 리스트뿐이라 메모리 부담은 무시 가능하지만,
 # 상한 없는 캐시를 새로 들이지 않는다는 원칙(BUG-039)을 그대로 따른다.
 _DETECTED_IDS_CACHE_MAX = 20
@@ -278,7 +280,7 @@ class ZoneAnalysisTab(QWidget):
         self._zones_cache: tuple | None = None        # ((circles_key, (h, w)), [Zone])
         # perf D4: 오버레이 색칠 레이어 / 축소 원본 / 최종 오버레이 1칸 캐시(2.4절)
         self._layer_cache: tuple | None = None        # (layer_key, class_map 참조, color_img, fg, (w, h))
-        self._orig_small_cache: tuple | None = None   # ((path, (w, h)), orig_np)
+        self._orig_small_cache: OrderedDict[tuple, np.ndarray] = OrderedDict()   # (path, (w, h)) -> orig_np, 3칸 LRU
         self._overlay_cache: tuple | None = None      # ((layer_key, opacity), class_map 참조, QImage)
         # 보정용 축소 class_map 1칸 캐시 — (id(class_map), class_map 참조, 축소본). 읽기 전용으로만 쓴다.
         self._small_class_map_cache: tuple[int, np.ndarray, np.ndarray] | None = None
@@ -838,7 +840,7 @@ class ZoneAnalysisTab(QWidget):
                         small_size = engine.overlay_size(self._last_result.class_map.shape)
                         small = np.array(rgb_im.resize(small_size, Image.BILINEAR), dtype=np.uint8)
                         small.setflags(write=False)
-                        self._orig_small_cache = ((path, small_size), small)
+                        self._put_orig_small((path, small_size), small)
                     rgb_im.thumbnail((_PREVIEW_MAX_DIM, _PREVIEW_MAX_DIM), Image.BILINEAR)
                     preview_rgb = np.array(rgb_im)
                 self._original_pixmap = _rgb_to_qpixmap(preview_rgb)
@@ -1330,11 +1332,21 @@ class ZoneAnalysisTab(QWidget):
         """`reblend`/`colorize_class_map`과 같은 축소 원본(RGB, BILINEAR) — (경로, 크기) 1칸
         캐시(perf D4). `_preview_cache`(thumbnail)는 픽셀이 달라 재사용하지 않는다."""
         key = (path, size)
-        if self._orig_small_cache is None or self._orig_small_cache[0] != key:
-            arr = np.array(Image.open(str(path)).convert("RGB").resize(size, Image.BILINEAR), dtype=np.uint8)
+        arr = self._orig_small_cache.get(key)
+        if arr is None:
+            with Image.open(str(path)) as im:
+                arr = np.array(im.convert("RGB").resize(size, Image.BILINEAR), dtype=np.uint8)
             arr.setflags(write=False)
-            self._orig_small_cache = (key, arr)
-        return self._orig_small_cache[1]
+            self._put_orig_small(key, arr)
+        else:
+            self._orig_small_cache.move_to_end(key)
+        return arr
+
+    def _put_orig_small(self, key: tuple, arr: np.ndarray) -> None:
+        self._orig_small_cache[key] = arr
+        self._orig_small_cache.move_to_end(key)
+        if len(self._orig_small_cache) > _ORIG_SMALL_CACHE_MAX:
+            self._orig_small_cache.popitem(last=False)
 
     def _on_overlay_opacity_changed(self, value: int) -> None:
         self._lbl_overlay_opacity_pct.setText(f"{value}%")
