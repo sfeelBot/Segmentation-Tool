@@ -630,30 +630,52 @@ def _colorize_and_blend(
     return _blend(orig_np, color_img, foreground, opacity, w, h)
 
 
+def downscale_class_map(class_map: np.ndarray) -> np.ndarray:
+    """미리보기 크기(`_MAX_OVERLAY_DIM`)로 NEAREST 축소한 int64 사본. 이미 작으면 입력 그대로."""
+    h, w = class_map.shape
+    max_dim = max(h, w)
+    if max_dim <= _MAX_OVERLAY_DIM:
+        return class_map
+    scale = _MAX_OVERLAY_DIM / max_dim
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    # class_map은 정수 클래스 ID이므로 NEAREST로만 축소 (보간 시 클래스 ID가 오염됨).
+    # 원본 class_map 배열(호출자 소유)은 mutate하지 않고 새 배열을 만든다.
+    return np.array(
+        Image.fromarray(class_map.astype(np.uint8)).resize((nw, nh), Image.NEAREST),
+        dtype=np.int64,
+    )
+
+
+def downscale_mask(mask: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """bool 마스크를 `shape=(h, w)`로 NEAREST 축소 — `downscale_class_map`과 같은 샘플 격자."""
+    if mask.shape == tuple(shape):
+        return mask
+    h, w = shape
+    return np.array(
+        Image.fromarray(mask.astype(np.uint8)).resize((w, h), Image.NEAREST),
+        dtype=bool,
+    )
+
+
+def colorize_work_map(
+    class_map_work: np.ndarray, cls_map: dict[int, ClassDef],
+) -> tuple[np.ndarray, np.ndarray]:
+    """(color_img, foreground) — 이미 축소된 작업 배열을 클래스 색으로 칠한다."""
+    h, w = class_map_work.shape
+    color_img = np.zeros((h, w, 3), dtype=np.uint8)
+    for cid, cls in cls_map.items():
+        color_img[class_map_work == cid] = cls.color
+    return color_img, class_map_work != 0
+
+
 def _colorize_layer(
     class_map: np.ndarray, cls_map: dict[int, ClassDef],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[int, int]]:
     """(class_map_work, color_img, foreground, (w, h)) — 미리보기 크기 축소 + 클래스 색칠."""
-    h, w = class_map.shape
-
-    max_dim = max(h, w)
-    if max_dim > _MAX_OVERLAY_DIM:
-        scale = _MAX_OVERLAY_DIM / max_dim
-        w, h = max(1, round(class_map.shape[1] * scale)), max(1, round(class_map.shape[0] * scale))
-        # class_map은 정수 클래스 ID이므로 NEAREST로만 축소 (보간 시 클래스 ID가 오염됨).
-        # 원본 class_map 배열(호출자 소유)은 mutate하지 않고 새 배열을 만든다.
-        class_map_work = np.array(
-            Image.fromarray(class_map.astype(np.uint8)).resize((w, h), Image.NEAREST),
-            dtype=np.int64,
-        )
-    else:
-        class_map_work = class_map
-
-    color_img = np.zeros((h, w, 3), dtype=np.uint8)
-    for cid, cls in cls_map.items():
-        mask = class_map_work == cid
-        color_img[mask] = cls.color
-    return class_map_work, color_img, class_map_work != 0, (w, h)
+    class_map_work = downscale_class_map(class_map)
+    color_img, foreground = colorize_work_map(class_map_work, cls_map)
+    h, w = class_map_work.shape
+    return class_map_work, color_img, foreground, (w, h)
 
 
 def _blend(

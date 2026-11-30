@@ -277,6 +277,8 @@ class ZoneAnalysisTab(QWidget):
         self._layer_cache: tuple | None = None        # (layer_key, class_map 참조, color_img, fg, (w, h))
         self._orig_small_cache: tuple | None = None   # ((path, (w, h)), orig_np)
         self._overlay_cache: tuple | None = None      # ((layer_key, opacity), class_map 참조, QImage)
+        # 보정용 축소 class_map 1칸 캐시 — (id(class_map), class_map 참조, 축소본). 읽기 전용으로만 쓴다.
+        self._small_class_map_cache: tuple[int, np.ndarray, np.ndarray] | None = None
         # BUG-040 후속: 원본 디코드(Image.open+convert)+썸네일(thumbnail) 결과를
         # Path 기준으로 캐시 — 신뢰도/threshold와 무관한 "이미지 자체" 캐시라
         # _target_cache(추론 파라미터 의존)와 별개로 둔다. 재추론해도 무효화되지
@@ -1284,17 +1286,23 @@ class ZoneAnalysisTab(QWidget):
                 overlay_img = self._overlay_cache[2]   # 같은 입력 — 합성 생략
             else:
                 if self._layer_cache is None or self._layer_cache[0] != layer_key:
+                    cls_map = {c.class_id: c for c in classes}
                     if has_edit:
                         # 타겟 클래스 픽셀 = 최종 마스크 그대로. 삭제한 블랍(검출분·브러시분)과
                         # 수동 지우기는 배경(틴트 없음), 수동 그리기는 검출과 같은 타겟 색.
-                        corrected = class_map.copy()   # 사본 — 원본 class_map 변형 금지
+                        # 20MP 복사를 피하려 축소 도메인(축소본 캐시)에서 보정한다.
+                        sc = self._small_class_map_cache
+                        if sc is None or sc[0] != id(class_map) or sc[1] is not class_map:
+                            sc = (id(class_map), class_map, engine.downscale_class_map(class_map))
+                            self._small_class_map_cache = sc
+                        small = sc[2]
+                        corrected = small.copy()   # 사본 — 캐시된 축소본·원본 class_map 변형 금지
                         corrected[corrected == self._target_class_id] = 0
-                        corrected[final_mask] = self._target_class_id
+                        corrected[engine.downscale_mask(final_mask, small.shape)] = self._target_class_id
+                        color_img, fg = engine.colorize_work_map(corrected, cls_map)
+                        size = (corrected.shape[1], corrected.shape[0])
                     else:
-                        corrected = class_map
-                    _, color_img, fg, size = engine._colorize_layer(
-                        corrected, {c.class_id: c for c in classes},
-                    )
+                        _, color_img, fg, size = engine._colorize_layer(class_map, cls_map)
                     self._layer_cache = (layer_key, class_map, color_img, fg, size)
                 _, _, color_img, fg, (w, h) = self._layer_cache
                 overlay_img = engine._blend(
