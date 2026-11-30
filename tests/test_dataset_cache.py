@@ -164,3 +164,55 @@ def test_annotation_edit_during_training_is_picked_up(proj):
     _, after = ds[0]
     assert not torch.equal(before, after)
     assert 3 in after.unique().tolist()
+
+
+def _add_image(proj, name, w, h):
+    rng = np.random.default_rng(7)
+    Image.fromarray(rng.integers(0, 255, (h, w, 3), dtype=np.uint8), "RGB").save(
+        proj.images_dir / f"{name}.png")
+    (proj.annotations_dir / f"{name}.json").write_text(json.dumps({
+        "width": w, "height": h, "annotations": [
+            {"type": "polygon", "class_id": 1, "order": 0,
+             "points": [[50, 60], [200, 70], [120, 180]]}]}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("mode", ["center_crop", "random_crop", "resize"])
+def test_patch_width_image_arrays_are_writable(proj, mode):
+    _add_image(proj, "wide", 512, 900)   # 패치 폭 == 이미지 폭 → 슬라이스가 C-연속
+    seen = []
+
+    def writer(image, mask):
+        seen.append((image.flags.writeable, mask.flags.writeable))
+        image[0, 0] = 1   # in-place 쓰기가 가능해야 한다
+        mask[0, 0] = 1
+        return {"image": image, "mask": mask}
+
+    legacy = SegmentationDataset(mode=mode, patches_per_image=2, use_cache=False, augment_fn=writer)
+    cached = SegmentationDataset(mode=mode, patches_per_image=2, use_cache=True, augment_fn=writer)
+    i = [p[0].stem for p in cached._pairs].index("wide")
+    for k in range(2):
+        _same(legacy, cached, i + k * cached.num_pairs, k)
+    assert seen and all(a and b for a, b in seen)
+
+
+def test_cache_dir_fixed_at_construction(proj, tmp_path):
+    ds = SegmentationDataset(mode="center_crop", use_cache=True)
+    project._current = None
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    cwd = os.getcwd()
+    os.chdir(other)
+    try:
+        ds[0]
+    finally:
+        os.chdir(cwd)
+    assert list(proj.cache_dir.glob("*.npy"))
+    assert not list(other.rglob("*.npy"))
+
+
+def test_dataset_is_picklable(proj):
+    import pickle
+    ds = SegmentationDataset(mode="center_crop", use_cache=True)
+    ds[0]
+    ds2 = pickle.loads(pickle.dumps(ds))
+    assert torch.equal(ds[0][0], ds2[0][0])

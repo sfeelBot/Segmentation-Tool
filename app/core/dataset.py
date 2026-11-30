@@ -60,6 +60,8 @@ class SegmentationDataset(Dataset):
         self._patches_per_img = patches_per_image if mode == "random_crop" else 1
         self._augment = augment_fn
         self._pairs = _collect_pairs()
+        # 캐시 디렉터리는 메인 프로세스에서 확정 — spawn 워커는 project._current 가 없다
+        self._cache_dir = _project.cache_dir()
         # 결함 중심 좌표를 미리 파싱해 둠 (JSON 텍스트만 읽으므로 빠름)
         self._ann_centers: list[list[tuple[float, float]]] = (
             [_extract_ann_centers(ann_path) for _, ann_path in self._pairs]
@@ -124,7 +126,7 @@ class SegmentationDataset(Dataset):
             if memo is not None and key is not None and memo[0] == key:
                 return memo[1], memo[2]
         try:
-            img_arr, mask_arr = _image_cache.get_arrays(img_path, ann_path, _render_mask)
+            img_arr, mask_arr = _image_cache.get_arrays(img_path, ann_path, _render_mask, self._cache_dir)
         except _image_cache.CacheUnavailable as e:
             self._cache_unavailable.add(img_path)
             log.warning(f"이미지 캐시 사용 불가 — 기존 경로로 진행({img_path.name}): {e}")
@@ -142,8 +144,9 @@ class SegmentationDataset(Dataset):
             return img_np, mask_np
 
         x0, y0 = self._crop_pos(pair_idx, w_orig, h_orig, tw, th)
-        return (np.ascontiguousarray(img_arr[y0:y0 + th, x0:x0 + tw]),
-                np.ascontiguousarray(mask_arr[y0:y0 + th, x0:x0 + tw]))
+        # 항상 복사 — 전폭 크롭은 읽기 전용 memmap 뷰가 되므로 legacy 처럼 쓰기 가능한 새 배열을 준다
+        return (np.array(img_arr[y0:y0 + th, x0:x0 + tw], copy=True),
+                np.array(mask_arr[y0:y0 + th, x0:x0 + tw], copy=True))
 
     def _patch_legacy(
         self, pair_idx: int, img_path: Path, ann_path: Path, tw: int, th: int,
