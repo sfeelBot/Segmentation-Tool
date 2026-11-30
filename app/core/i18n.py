@@ -600,6 +600,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "r_step.step3":              "③ Contour 자동 검출",
         "r_step.step4":              "④ 마스크 보정",
         "r_step.step5":              "⑤ 셀별 결과 확인",
+        "r.btn_save_result_images":  "결과 이미지 저장",
+        "r.save_result_images_tip":  "검출을 마친 모든 이미지를 마스크·ROI·브러시 보정이 그려진 PNG로 폴더에 저장합니다.",
+        "r.save_result_dir_title":   "저장할 폴더 선택",
+        "r.save_result_none_title":  "저장할 이미지 없음",
+        "r.save_result_none_msg":    "검출을 마친 이미지가 없습니다. 먼저 검출을 실행하세요.",
+        "r.save_result_done_title":  "저장 완료",
+        "r.save_result_done_msg":    "{n}개 이미지를 저장했습니다.",
     },
 
     "en": {
@@ -1197,6 +1204,13 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         # ── Missing shortcut keys (English) ──────────────────────────────
         "sc.eraser_flood":     "Connected eraser",
         "sc.ok_toggle":        "Toggle OK (reviewed with no annotations)",
+        "r.btn_save_result_images":  "Save Result Images",
+        "r.save_result_images_tip":  "Saves every detected image to a folder as PNG with the mask, ROI and brush corrections drawn.",
+        "r.save_result_dir_title":   "Select Destination Folder",
+        "r.save_result_none_title":  "No Images to Save",
+        "r.save_result_none_msg":    "No image has been detected yet. Run detection first.",
+        "r.save_result_done_title":  "Save Complete",
+        "r.save_result_done_msg":    "Saved {n} image(s).",
     },
 }
 
