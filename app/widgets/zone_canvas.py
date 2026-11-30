@@ -365,6 +365,14 @@ class ZoneCanvas(OverlayViewer):
         와 동일한 getter 패턴(BUG-018/019 재발 방지: 캔버스가 상태의 단일 출처)."""
         return self._removed_blob_ids
 
+    def removed_points(self) -> list[tuple[int, int, int]]:
+        """블랍 삭제 지점 `(x, y, n)`의 얕은 복사(perf 2026-11-30 증분 캐시 키)."""
+        return list(self._removed_points)
+
+    def manual_strokes(self) -> list[tuple[bool, list[tuple[float, float, float]]]]:
+        """수동 획의 얕은 복사 — 원소 객체(id)는 Undo 스냅샷과 공유된다(perf 2026-11-30)."""
+        return list(self._manual_strokes)
+
     # ── Undo (R3-4) ──────────────────────────────────────────────────────────
 
     def _push_undo(self) -> None:

@@ -60,6 +60,7 @@ from app.core.zone_metrics import (
     apply_edits, zone_blob_stats, ZoneBlobStat, scale_circles,
     max_blob_pixels_by_zone, drop_hidden,
 )
+from app.core import zone_metrics
 from app.core import zone_state_store as zstate
 from app.core.i18n import t
 from app.core.logger import get_logger
@@ -269,7 +270,9 @@ class ZoneAnalysisTab(QWidget):
         self._target_cache: OrderedDict[Path, tuple[tuple, InferenceResult, np.ndarray, list]] = OrderedDict()
         # perf D3/D6/D15 1칸 캐시(메인 스레드 전용 — 워커에 넘기지 말 것). 키·무효화 규칙은
         # docs/specs/perf-2026-11-11-design.md 2.4절. 돌려주는 배열은 읽기 전용.
-        self._masks_cache: tuple | None = None        # (mask_key, class_map 참조, ai, final)
+        # perf 2026-11-30: 편집 마스크 소형 LRU — 키 (id(class_map), target, 삭제 id,
+        # removed_points, 획 id 튜플), 값 (class_map 참조, ai, final, 획 리스트 참조).
+        self._masks_cache: OrderedDict[tuple, tuple] = OrderedDict()
         self._labels_cache: tuple | None = None       # (mask_key, labels)
         self._blob_stats_cache: tuple | None = None   # ((mask_key, circles_key), [ZoneBlobStat])
         self._zones_cache: tuple | None = None        # ((circles_key, (h, w)), [Zone])
@@ -1364,16 +1367,40 @@ class ZoneAnalysisTab(QWidget):
         "전체 결과 보기"의 `_compute_zone_rows()`와 같은 함수(zone-v1.18.0)."""
         if self._last_result is None or self._target_class_id is None:
             return None, None
-        key = self._mask_key()
-        cached = self._masks_cache
-        if cached is not None and cached[0] == key:
-            return cached[2], cached[3]
+        # perf 2026-11-30: 최대 4항목 LRU(Undo 적중) + 획 접두 일치 시 새 획만 증분 적용.
+        # 값에 class_map·획 리스트 참조를 쥐어 id() 재사용으로 키가 우연히 같아지는 것을 막는다.
         class_map = self._last_result.class_map
-        ai_mask, final_mask = self._canvas.edited_masks(class_map == self._target_class_id)
+        strokes = self._canvas.manual_strokes()
+        points = tuple(tuple(p) for p in self._canvas.removed_points())
+        base = (id(class_map), self._target_class_id,
+                frozenset(self._canvas.removed_blob_ids()), points)
+        stroke_ids = tuple(id(s) for s in strokes)
+        key = (*base, stroke_ids)
+        cache = self._masks_cache
+        hit = cache.get(key)
+        if hit is not None:
+            cache.move_to_end(key)
+            return hit[1], hit[2]
+        # 증분 조건: 획 외 상태가 같고 캐시 획이 현재의 엄격한 접두. removed_points의 n이
+        # 접두 길이 이하여야 apply_edits의 flood fill 순서와 같다(아니면 전체 경로).
+        prefix = None
+        for k, v in cache.items():
+            n = len(k[4])
+            if (k[:4] == base and n < len(stroke_ids) and k[4] == stroke_ids[:n]
+                    and all(int(p[2]) <= n for p in points)
+                    and (prefix is None or n > len(prefix[0][4]))):
+                prefix = (k, v)
+        if prefix is not None:
+            ai_mask = prefix[1][1]
+            final_mask = zone_metrics.apply_manual_strokes(
+                prefix[1][2], strokes[len(prefix[0][4]):])
+        else:
+            ai_mask, final_mask = self._canvas.edited_masks(class_map == self._target_class_id)
         ai_mask.setflags(write=False)
         final_mask.setflags(write=False)
-        # class_map 참조를 쥐어 id() 재사용으로 키가 우연히 같아지는 것을 막는다.
-        self._masks_cache = (key, class_map, ai_mask, final_mask)
+        cache[key] = (class_map, ai_mask, final_mask, strokes)
+        while len(cache) > 4:
+            cache.popitem(last=False)
         return ai_mask, final_mask
 
     def _mask_key(self) -> tuple:
