@@ -75,3 +75,23 @@ GPU 는 **연산 한계(compute-bound)**: batch 1/4/8 = 32/111/211ms(샘플당 �
 - 작업 폴더에 **커밋 안 된 변경**이 `trainer.py`/`dataset.py`에 있다(continual Step B 일부, `set_to_none`, `_render_mask` 개선).
   속도 작업은 HEAD 에서 만든 별도 워크트리에서 진행해 이들을 건드리지 않고, 병합은 continual 재설계 후 정리한다.
 - 버전: 호환 성능 개선 → PATCH (release.ini/CHANGELOG 는 구현 마지막 Task).
+
+## 결과 (구현 중 실측)
+
+### Task 3: 데이터 로딩 은닉 (GPU, 512², batch 4, ppi 10 = 200 batch/epoch, `scripts/bench_training.py`)
+
+| tag | workers | epoch | data(s) | train(s) | val(s) | total(s) |
+|---|---|---|---|---|---|---|
+| after_cache | 0 | 1 (캐시 생성 포함) | 5.62 | 21.97 | 3.21 | 30.80 |
+| after_cache | 0 | 2 | 3.78 | 21.12 | 0.19 | 25.10 |
+| after_cache | 0 | 3 | 3.33 | 20.98 | 0.19 | 24.51 |
+| after_cache_w2 | 2 | 1 | 3.00 | 21.63 | 1.98 | 26.62 |
+| after_cache_w2 | 2 | 2 | 0.07 | 21.03 | 0.22 | 21.33 |
+| after_cache_w2 | 2 | 3 | 0.08 | 21.03 | 0.21 | 21.33 |
+| after_prefetch | 0 | 1 | 0.23 | 21.86 | 2.02 | 24.11 |
+| after_prefetch | 0 | 2 | 0.04 | 21.02 | 0.19 | 21.26 |
+| after_prefetch | 0 | 3 | 0.04 | 21.02 | 0.19 | 21.26 |
+
+- 결정 규칙: epoch 2·3 평균 data/total = (3.78+3.33)/(25.10+24.51) = **14.3% ≥ 5%** → `trainer._prefetch`(깊이 2 백그라운드 스레드) 도입.
+- 재측정: epoch 2·3 평균 total 24.81s → 21.26s (**-14.3%**, 기준 3% 초과 → 유지). data 3.56s → 0.04s.
+- workers=2 는 total 21.33s(-14.0%)로 프리페치(workers=0)와 거의 같다. 이 계획에서는 `num_workers` 기본값을 바꾸지 않는다(프리페치만으로 같은 이득).

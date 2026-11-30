@@ -1,8 +1,10 @@
 """QThread 기반 학습 루프 + TrainingConfig."""
 import json
 import math
+import queue
 import threading
 import time
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +26,49 @@ log = get_logger(__name__)
 _TOTAL_TRAIN_CACHE_BYTES = 512 * 1024 * 1024
 _VAL_CACHE_BYTES = 64 * 1024 * 1024
 _BATCH_SIGNAL_INTERVAL_SECONDS = 0.1
+
+
+def _prefetch(loader: Iterable, depth: int = 2) -> Iterator:
+    """백그라운드 데몬 스레드가 loader 를 미리 소비해 학습 스텝과 데이터 로딩을 겹친다.
+
+    예외는 소비자에게 그대로 재raise 한다. 소비자가 중간에 멈추면 제너레이터를
+    close() 해야 스레드가 정지한다(미호출 시에도 데몬이라 종료 시 정리됨).
+    """
+    q: queue.Queue = queue.Queue(depth)
+    stop = threading.Event()
+    done = object()
+
+    def _put(item) -> bool:
+        while not stop.is_set():
+            try:
+                q.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def _worker() -> None:
+        try:
+            for item in loader:
+                if not _put((None, item)):
+                    return
+            _put((None, done))
+        except BaseException as exc:  # noqa: BLE001 — 소비자 스레드로 전달
+            _put((exc, None))
+
+    t = threading.Thread(target=_worker, daemon=True, name="batch-prefetch")
+    t.start()
+    try:
+        while True:
+            exc, item = q.get()
+            if exc is not None:
+                raise exc
+            if item is done:
+                return
+            yield item
+    finally:
+        stop.set()
+        t.join(timeout=5)
 
 
 # ── 설정 dataclass ────────────────────────────────────────────────────────────
@@ -293,7 +338,8 @@ class TrainerWorker(QThread):
             batch_wait_start = time.perf_counter()
             last_batch_signal = 0.0
             stopped_early = False
-            for batch_idx, (images, masks) in enumerate(train_loader):
+            _batches = _prefetch(train_loader)
+            for batch_idx, (images, masks) in enumerate(_batches):
                 data_time += time.perf_counter() - batch_wait_start
                 if self._stop.is_set():
                     stopped_early = True
@@ -321,6 +367,7 @@ class TrainerWorker(QThread):
                 if _is_onecycle and scheduler is not None:
                     scheduler.step()
                 batch_wait_start = time.perf_counter()
+            _batches.close()  # break(중지) 시 프리페치 스레드 정리
 
             # 중지 요청 시 남은 학습 배치는 즉시 건너뛰어(응답성 유지) 지금까지
             # 처리한 배치만으로 train_loss를 낸다. 다만 이 epoch을 통째로 버리지
