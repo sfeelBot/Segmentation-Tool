@@ -7856,3 +7856,7 @@ exec()` 인스턴스 호출이라 정적 `QMessageBox.question()` 모킹만으�
 - bench_after3 재실행: 1·2회차는 머신 노이즈로 변경 없는 항목(PIL open, refilter 단독)도 +10~25% 느려 비교 불가 → 같은 시간대에 2차 코드(cf2cae4~2)와 번갈아 측정: 3차가 모두 같거나 빠름(노이즈 0.1~1.6ms 제외), 불투명도 캐시 적중도 21.9 vs 24.1ms.
 - release.ini 1.19.4, CHANGELOG zone-v1.19.4, generate_version_info 성공. `python main.py` 창 모드 12초 기동 정상(오류 0).
 - 신규 버그 없음(P3 관찰 1건: 다중 클래스 이미지 전환 복원 값이 전환 직전 값과 다름 — 원본 기준선에서도 동일, QA.md 참조). 못 한 것: 실제 창 마우스 육안 조작.
+
+## 2026-12-01 — verifier: BUG-070 수정 + zone 테스트 cwd 격리 검증 (zone-v1.19.5, 커밋 947b208..fcb9cb1)
+- 결과: **통과**. pytest 3회 연속 304 passed(exit 0), 새 파일 없음. 골든 단일 55단계 947b208 vs HEAD 완전 동일, multi 69단계 오류 0·"A restored after switch"가 "undo after target 1"과 해시·비율 동일(BUG-070 해소). 37단계 이전은 기준선과 동일. release.ini 1.19.5·CHANGELOG·generate_version_info 정상. main.py 창 모드 12초 정상. QA.md BUG-070 Closed 갱신.
+- 못 한 것: 실제 마우스 조작(offscreen 스크립트 기준), 이미지 제거 후 재추가 직접 실행, 앱 재시작 후 복원(범위 밖).
