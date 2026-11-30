@@ -7838,3 +7838,8 @@ exec()` 인스턴스 호출이라 정적 `QMessageBox.question()` 모킹만으�
 - 회귀: G1 18/18, G2 16/16, G5 14/14, g3b_bug065 5/5, G4 생성 동일. G3 7r·G3b R1~R3 FAIL은 옛 "편집 유지" 기대 → 새 규칙대로(기대 변경 항목). pytest 213 passed / 1 failed(기존 step_indicator, 잔여 a.zone.json 삭제), check_perf_equivalence fail 0, release.ini 1.19.1, generate_version_info 정상.
 - 신규: BUG-068(P3, 추론 중 배치 "영역 적용"과 사이드카 경합 — 고정 인터리빙으로 편집 되살아남 재현), BUG-069(P3, 다중 클래스 타겟 선택이 재추론·전환 뒤 첫 클래스로 — 기존 동작, CHANGELOG "타겟 클래스 유지" 서술과 불일치). BUG-065 Closed.
 - 못 한 것: 실제 창 육안, 실제 GPU 추론, installer.
+
+## 2026-11-30 — zone-v1.19.2 후처리 편집 성능 개선 검증 (통과)
+- 대상: `perf/zone-postprocess-20261130` HEAD `eca0479`(55c40ff..eca0479), 기준 코드 = origin/feature/zone-analysis-tab(`git archive`로 스크래치에 풀어 비교).
+- pytest 237 passed / 1 failed(기존 test_zone_step_indicator), `a.zone.json` 삭제. 20MP 합성 골든 패스(로드→브러시 3→지우개 2→블랍 삭제 4→Undo 6→브러시→threshold 30/70/50→삭제→B 전환(사이드카 없음)→복귀→불투명도→F키→새 탭 사이드카 복원) 38단계: 전/후 존 비율·마스크 해시·오버레이 해시·캔버스 픽셀 해시 전부 동일, 예외 0. bench_after 재실행: 설계 "결과" 표 대비 ±25% 이내(저장 기준선보다는 모두 빠름). release.ini 1.19.2, CHANGELOG zone-v1.19.2, generate_version_info 정상. `python main.py` 12초 기동 정상(조작은 못 함).
+- 신규 버그 없음. 못 한 것: 실제 창 마우스 육안 조작, 실제 녹 이미지.

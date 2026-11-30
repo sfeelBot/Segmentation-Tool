@@ -5,8 +5,13 @@
 
 ## 현재 상황 요약
 
-<<<<<<< HEAD
-> **[최신, 2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
+> **[최신, 2026-11-30] zone 후처리 편집 성능 개선(zone-v1.19.2) — verifier 통과, push·PR 대기.**
+> 브랜치 `perf/zone-postprocess-20261130`(워크트리 `segmentation model-zone-perf`). 20MP 기준 브러시 커밋
+> 288→약190ms, Undo 462→약195ms, threshold 1016→710ms, 이미지 전환 콜드 1285→960ms. 목표 수치(≤100ms 등)는
+> 미달 — 남은 병목은 `zone_blob_stats`·`_compute_blobs_and_filter`·1칸 `_orig_small_cache`.
+> main→zone 싱크(PR #42)에서 이 파일에 충돌 마커가 남은 것을 발견해 이 브랜치에서 제거함(양쪽 내용 보존).
+
+> **[이전, 2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
 > commit 완료(`a92b37f`), tag `v1.13.3`, push는 사용자 확인 필요.**
 > 사용자 요청: "issue #41 확인해줘." `gh issue view 41`로 확인 — zone 에디션
 > 설치본(`SegmentationModelUIZone`)에서 학습 취소 시
@@ -106,7 +111,6 @@
 > zone은 `zone-v1.13.1`(미출시, 이전 라운드)이 이번 건과 무관한 별개
 > 기능이라 그대로 이어 쓰지 않고 `zone-v1.14.0`으로 MINOR 범프. 사용자가
 > 완료 후 zone/main 모두 push를 명시적으로 요청 — 테스트 통과 확인 후 바로 진행.
-=======
 > **[최신, 2026-11-12] BUG-065 사용자 결정 "편집 초기화" → zone-v1.19.1 구현·검증 완료, tag
 > `zone-v1.19.1`, push는 사용자 확인 필요.** 새 추론 결과를 받은 모든 이미지의 편집 초기화 +
 > 사이드카 즉시 반영. 신규 P3 BUG-068(배치 영역 적용과 경합), BUG-069(타겟 클래스 복귀, 결정
@@ -410,7 +414,6 @@
 > ③은 "주요 기능 추가"로 분류돼 구현 후 골든패스 실행 검증 필수. 다음 단계:
 > designer(레이아웃 압축안/원 설정 모달 UX/링·중심부 직접 네이밍 인터랙션)
 > + implementer(⑤ 선행 착수) 호출 예정. 아직 코드 변경 없음, commit 없음.
->>>>>>> origin/feature/zone-analysis-tab
 
 > **[2026-10-30 (9)] workflow-guide PPT 재작업 — 스크린샷 버튼
 > 위치 주석 + 단계 스테퍼 + 단축키 Tip 추가, commit 완료(`36a075d`),
@@ -1924,7 +1927,6 @@ main repo에 `docs/manual/workflow-guide.md`+스크린샷 56장 커밋
 파일)은 그대로 둠 — 최종본은 main에 있으므로 별도 커밋/삭제 안 함. push는
 아직 사용자 확인 전.
 
-<<<<<<< HEAD
 ## 2026-11-03 (10) — 체크포인트 주기 1 고정 + 학습 오류 batch size 안내
 
 사용자 요청: "학습 시 체크포인트 주기를 1을 고정으로 해줘. 추가로 학습 시
@@ -1958,7 +1960,6 @@ worktree(`feature/zone-analysis-tab`)에도 독립 반영 — zone은 `release.i
 범프, `docs/CHANGELOG.md`에 `[zone-v1.14.0]` 추가. 사용자가 완료 후 zone·
 main 모두 push를 이미 명시적으로 요청했으므로, 두 브랜치 커밋 완료 후 바로
 push 진행.
-=======
 ## 2026-11-02 — Zone 탭 레이아웃 미세조정 + 오버레이 토글 + 바깥쪽 클릭 선택해제
 
 사용자가 손으로 편집한 스크린샷 목업(두 "추론 실행" 버튼을 나란히 배치해
@@ -2144,4 +2145,7 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
 
 - **2026-11-12 추가 — BUG-069 사용자 답변**: "타겟 클래스는 무조건 하나야" → 실사용에서 클래스가 2개 이상인
   경우가 없어 해당 없음으로 판단, 코드 수정 없이 QA.md Closed(수정 안 함), decisions-needed 삭제, roadmap 갱신.
->>>>>>> origin/feature/zone-analysis-tab
+
+- **2026-11-30 — zone 후처리 성능 개선(SDD)**: 사용자 요청(라벨링·zone 후처리 편집이 느림) → 계측 에이전트 2개(main/zone, 코드 무수정) → 사용자가 zone 우선 선택 → 설계(`docs/superpowers/specs/2026-11-30-zone-postprocess-perf-design.md`)·계획 승인 → SDD Task 1~5(작업별 리뷰, 최종 리뷰 + 수정 wave 1회 + 재리뷰) → verifier 통과(골든 패스 38단계 전/후 동일, 수치 ±25% 재현). 커밋 55c40ff..eca0479. 싱크 PR #42 머지(사용자 승인).
+  - Ruling: 설계 2.4항목(`set_blob_data` 캐시 무효화)을 계획에서 제외 — 효과 불분명한 추측성 변경 — 틀렸다면 웜 전환 목표(150ms) 미달(실측 407~484ms). 재측정 후 별도 판단.
+  - 사고 기록: PR #42 머지 시 `leader-log.md`에 충돌 마커 6줄이 남아 있었음(해결 스크립트가 실제로 실행되지 않았는데 확인하지 못함). 이 브랜치에서 마커만 제거.
