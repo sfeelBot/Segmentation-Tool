@@ -148,11 +148,15 @@ def _rand_map(lo: int, hi: int, dtype) -> np.ndarray:
     ("float_fallback", _rand_map(0, 4, np.float32), _CLS),
     ("empty_cls_map", _rand_map(0, 5, np.int64), {}),
     ("int32_with_oob_key", _rand_map(0, 4, np.int32), {**_CLS, 1000: ClassDef(1000, "y", (4, 4, 4))}),
+    ("big_uint8", np.random.default_rng(1).integers(0, 256, (1365, 2048)).astype(np.uint8), _CLS),
+    ("big_int64", np.random.default_rng(2).integers(0, 256, (1365, 2048)).astype(np.int64), _CLS),
+    ("key_over_255", _rand_map(0, 255, np.int64), {**_CLS, 256: ClassDef(256, "z", (5, 5, 5))}),
 ])
 def test_colorize_work_map_matches_legacy(name, cm, cls_map) -> None:
     color, fg = engine.colorize_work_map(cm, cls_map)
     ref_color, ref_fg = _legacy_colorize(cm, cls_map)
     assert color.dtype == np.uint8 and color.shape == (*cm.shape, 3)
+    assert color.flags.c_contiguous  # 후속 _blend가 의존
     assert np.array_equal(color, ref_color)
     assert np.array_equal(fg, ref_fg)
 

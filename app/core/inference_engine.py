@@ -721,12 +721,15 @@ def colorize_work_map(
         class_map_work.dtype == np.uint8
         or (class_map_work.min() >= 0 and class_map_work.max() <= 255)
     ):
-        # 값이 0..255면 256행 룩업 테이블 한 번의 fancy indexing으로 색칠 (클래스별 == 불필요)
+        # 값이 0..255면 256행 룩업 테이블로 색칠 (클래스별 == 불필요).
+        # cv2.LUT는 단일 채널 입력에 3채널 LUT를 허용하지 않아(lutcn == cn 필요)
+        # GRAY2BGR로 채널을 복제한 뒤 (256,1,3) LUT를 한 번 적용한다.
         lut = np.zeros((256, 3), dtype=np.uint8)
         for cid, cls in cls_map.items():
             if 0 <= cid <= 255:
                 lut[cid] = cls.color
-        return lut[class_map_work], class_map_work != 0
+        idx = cv2.cvtColor(class_map_work.astype(np.uint8, copy=False), cv2.COLOR_GRAY2BGR)
+        return cv2.LUT(idx, lut.reshape(256, 1, 3)), class_map_work != 0
     color_img = np.zeros((h, w, 3), dtype=np.uint8)
     for cid, cls in cls_map.items():
         color_img[class_map_work == cid] = cls.color
