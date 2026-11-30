@@ -279,3 +279,7 @@
 - 재현: 새 시스템 Python 3.12에서 `build.bat` 실행 시 `ModuleNotFoundError: PyQt6`로 종료.
 - 조치: `build\venv` 자동 생성, CUDA PyTorch와 requirements/PyInstaller 최초 1회 자동 설치.
 - 회귀 기준: 사용자가 conda/venv를 활성화하지 않아도 모든 빌드 단계가 전용 Python을 사용해야 한다.
+
+## 2026-12-01 — zone-v1.19.4 검증 관찰 (P3, 기존 동작)
+- BUG-070 (P3): 다중 클래스 이미지에서 타겟 전환·Undo 후 A→B→A 전환하면 복원된 타겟 마스크/존 비율이 전환 직전 값과 다름(예: 직전 c0 26.39% → 복원 19.27%). 원본 기준선(1377ebb)에서도 동일하게 재현되어 3차 변경과 무관. 재현: golden3.py multi, "undo after target 1" 스냅샷 vs "A restored after switch". 기대: 전환 직전 상태 그대로 복원. 커밋 d3f3680. 미조사(타겟 인덱스 복원 여부 추정).
+- 관찰: tests/test_zone_edit_toolbar.py::test_batch_apply_groupbox_present_and_still_gated 가 전체 실행 1회에서만 실패(재실행 3회 통과) — 일시적 flaky, 원인 미조사.

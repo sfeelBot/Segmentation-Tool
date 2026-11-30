@@ -2154,3 +2154,7 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
   - Ruling: 1차 설계의 "set_state 이중 recompute" 가설이 틀렸음(두 번째는 `_suppress_recompute` 조기 반환) — Task 1을 회귀 테스트만으로 종결, 실제 병목은 Task 4(재디코딩) — 틀렸다면 웜 전환 개선 근거 약화(실측 407→185ms로 확인됨).
   - Ruling: 최종 리뷰의 선택적 Minor(이미지 제거 시 `_orig_small_cache` 정리, 메모리 문서 문구, 설계 문서 `refilter(247ms)` 문구, 테스트 print/파일핸들)는 수정 wave 없이 보류 — 머지 차단 아님 — 틀렸다면 드문 경로에서 오래된 픽셀 가능(이전부터 있던 동작).
   - 남은 병목(최종 리뷰): 오버레이 재합성(`_blend` 약34ms+`colorize_work_map` 약21ms), 이미지 전환 시 `_zones_for` 20MP 존 마스크 재생성 약44ms, `zone_blob_stats` 약23ms.
+
+- **2026-12-01 — zone 후처리 성능 3차(SDD, zone-v1.19.4)**: 사용자 요청("나머지 병목 3차 진행", main 라벨링 탭 개선은 옆 세션 종료 후) → 설계(`…-round3-design.md`)·계획 4작업 → SDD(Task 1 `cv2.LUT` 색칠, Task 2 증분 합성 `blend_incremental`, Task 3 존 비율 bbox 크롭·존 면적 캐시, Task 4 재측정·버전) → 최종 리뷰(Yes) → 문서 수정 wave 1회(불투명도 캐시 적중 행 +1.6ms 악화 반영) → verifier 통과(단일 55단계·다중 클래스 69단계 원본과 동일, 벤치 재현). 커밋 cf2cae4..d3f3680. 스택: ①perf/zone-postprocess-20261130(PR #43) → ②-2-20261130 → ③-3-20261201. push·병합·태그는 사용자/병합 조율 세션 지시 대기.
+  - Ruling: 최종 리뷰의 id() 키 존 면적 캐시 강한 참조 보강은 필수 아님으로 보류 — 모든 생성 경로가 `_zones_for`를 거쳐 안전 — 틀렸다면 존 재생성 경로가 늘 때 stale 면적(드문 경우).
+  - 새 QA 항목: BUG-070(P3, 기존 동작, 다중 클래스 타겟 전환·Undo 후 A→B→A 시 존 비율 달라짐 — 원본 코드에서도 재현, 이번 변경 무관), test_zone_edit_toolbar 일시 실패 관찰 1건.
