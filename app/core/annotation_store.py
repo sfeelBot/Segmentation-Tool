@@ -2,6 +2,7 @@
 import json
 import threading
 import uuid
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -259,15 +260,25 @@ def set_ok_and_clear_annotations(image_path: Path) -> None:
 # ── RLE コーデック ─────────────────────────────────────────────────────────────
 
 # 읽기 전용(잠금) 마스크의 인코딩 결과 캐시 — 변경 없는 재저장 시 20MP 마스크를 다시
-# 훑지 않는다. 강한 참조로 배열을 붙들어 id 재사용을 막고, 쓰기 가능 배열은 캐시하지 않는다.
+# 훑지 않는다. 배열은 약한 참조로만 잡아(undo 메모리 예산 밖에서 마스크를 붙들지 않음)
+# 죽은 배열의 항목은 콜백이 지우고, 적중 시 ref() is mask 로 id 재사용을 막는다.
+# 쓰기 가능 배열(또는 쓰기 가능 base 의 뷰)은 캐시하지 않는다.
+# 콜백은 GC 시점에 락 보유 중인 같은 스레드에서 재진입할 수 있어 RLock 을 쓴다.
 _RLE_CACHE_MAX = 64
-_rle_cache: "OrderedDict[int, tuple[np.ndarray, str]]" = OrderedDict()
-_rle_cache_lock = threading.Lock()
+_rle_cache: "OrderedDict[int, tuple[weakref.ref, str]]" = OrderedDict()
+_rle_cache_lock = threading.RLock()
 
 
 def _rle_cache_clear() -> None:
     with _rle_cache_lock:
         _rle_cache.clear()
+
+
+def _cacheable(mask: np.ndarray) -> bool:
+    if mask.flags.writeable:
+        return False
+    base_flags = getattr(mask.base, "flags", None)
+    return base_flags is None or not base_flags.writeable
 
 
 def _encode_rows(mask: np.ndarray) -> str:
@@ -297,17 +308,23 @@ def _encode_rows(mask: np.ndarray) -> str:
 
 def rle_encode(mask: np.ndarray) -> str:
     """numpy 벡터 연산으로 RLE 인코딩(행 범위 한정 + 잠금 마스크 결과 캐시)."""
-    if mask.flags.writeable:
+    if not _cacheable(mask):
         return _encode_rows(mask)
     key = id(mask)
     with _rle_cache_lock:
         hit = _rle_cache.get(key)
-        if hit is not None and hit[0] is mask:
+        if hit is not None and hit[0]() is mask:
             _rle_cache.move_to_end(key)
             return hit[1]
     rle = _encode_rows(mask)
+
+    def _drop(r, k=key):
+        with _rle_cache_lock:
+            if _rle_cache.get(k, (None,))[0] is r:
+                del _rle_cache[k]
+
     with _rle_cache_lock:
-        _rle_cache[key] = (mask, rle)
+        _rle_cache[key] = (weakref.ref(mask, _drop), rle)
         _rle_cache.move_to_end(key)
         while len(_rle_cache) > _RLE_CACHE_MAX:
             _rle_cache.popitem(last=False)

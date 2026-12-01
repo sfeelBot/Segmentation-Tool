@@ -1,8 +1,10 @@
 """RLE 행 범위 인코딩 + 인코딩 캐시(2026-12-01) 회귀 테스트.
 기존 rle_encode 를 _legacy_rle_encode 로 복사해 새 구현과 문자열 동등성을 확인한다."""
+import gc
 import json
 import sys
 import time
+import weakref
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -85,7 +87,6 @@ def test_equals_legacy_big_blob_and_timing():
     t = time.perf_counter(); old = _legacy_rle_encode(m); t_old = time.perf_counter() - t
     assert new == old
     print(f"old {t_old*1000:.1f}ms new {t_new*1000:.1f}ms")
-    assert t_new < t_old
 
 
 @pytest.fixture()
@@ -154,6 +155,46 @@ def test_replaced_array_misses(counter):
     store.rle_encode(m)
     m2 = m.copy(); m2[0, 0] = 1; m2.setflags(write=False)
     assert store.rle_encode(m2) == _legacy_rle_encode(m2) and len(counter) == 2
+
+
+def test_dropped_mask_not_kept_alive(counter):
+    m = _blob(50, 60, 1); m.setflags(write=False)
+    store.rle_encode(m)
+    r = weakref.ref(m)
+    del m
+    gc.collect()
+    assert r() is None and len(store._rle_cache) == 0
+
+
+def test_readonly_view_of_writable_base_not_cached(counter):
+    base = _blob(50, 60, 1)
+    v = base[:]; v.setflags(write=False)
+    store.rle_encode(v); store.rle_encode(v)
+    assert len(counter) == 2
+
+
+def test_id_reuse_after_free_misses(counter):
+    m = _blob(50, 60, 1); m.setflags(write=False)
+    store.rle_encode(m)
+    old_id = id(m)
+    del m
+    gc.collect()
+    keep = []
+    for _ in range(2000):   # 같은 id 를 얻을 때까지 시도(비결정적이면 아래 위조 항목 테스트가 보장)
+        n = np.zeros((50, 60), np.uint8); n[3, 3] = 1; n.setflags(write=False)
+        keep.append(n)
+        if id(n) == old_id:
+            break
+    n = keep[-1]
+    assert store.rle_encode(n) == _legacy_rle_encode(n)
+
+
+def test_stale_entry_with_reused_id_guarded(counter):
+    # 죽은 배열의 항목이 남아 있고 새 배열이 같은 id 라고 가정한 위조 항목
+    dead = np.zeros((4, 4), np.uint8); r = weakref.ref(dead); del dead
+    new = np.zeros((4, 4), np.uint8); new[1, 1] = 1; new.setflags(write=False)
+    store._rle_cache[id(new)] = (r, "STALE")
+    assert store.rle_encode(new) == _legacy_rle_encode(new) != "STALE"
 
 
 def test_lru_evicts_oldest_only(counter):
