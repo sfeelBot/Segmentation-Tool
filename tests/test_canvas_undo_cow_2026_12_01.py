@@ -338,3 +338,49 @@ def test_overlay_worker_reads_locked_masks(canvas: AnnotationCanvas) -> None:
     for scale in (0.5, 1.0):
         w = ac._OverlayWorker(c._annotations, W, H, scale, {"a"}, {1: (255, 0, 0)})
         w.run()   # 동기 실행 — 잠긴 마스크에서도 예외 없음
+
+
+# ── 바이트 예산: 현재 상태와 공유하는 배열은 세지 않는다 ─────────────────────────
+
+def _three(c: AnnotationCanvas) -> None:
+    c._annotations = [_brush_ann("a", 1, 10, 10, 50, 50),
+                      _brush_ann("b", 2, 100, 100, 150, 150),
+                      _brush_ann("c", 3, 200, 200, 250, 250)]
+
+
+def test_byte_budget_counts_only_snapshot_exclusive_masks(canvas: AnnotationCanvas, monkeypatch) -> None:
+    c = canvas
+    one = H * W
+    budget = int(2.5 * one)
+    monkeypatch.setattr(ac, "_MAX_UNDO_BYTES", budget)
+    _three(c)   # 현재 상태 3개(=3*one)만으로도 예산 초과 — 공유분을 세면 깊이가 1에 고정된다
+    rects = [(15, 15, 40, 40), (105, 105, 140, 140), (205, 205, 240, 240)]
+    first_snap = None
+    for i in range(7):   # 편집마다 마스크 1개만 복사 → 스냅샷 단독 보유분 +1개
+        x0, y0, x1, y1 = rects[i % 3]
+        _stroke(c, 1, x0, y0, x1, y1, tool=TOOL_ERASER)
+        if i == 0:
+            first_snap = c._undo_stack[0]
+        live = {id(a.mask) for a in c._annotations if a.mask is not None}
+        assert ac._unique_mask_bytes(c._undo_stack, live) <= budget + one   # 이번 편집의 복사 1개분 여유
+    assert len(c._undo_stack) > 1
+    assert all(first_snap is not x for x in c._undo_stack)          # 가장 오래된 것부터 퇴출
+    assert len(c._undo_stack) < 7
+
+
+def test_pushes_without_copies_reach_step_cap(canvas: AnnotationCanvas, monkeypatch) -> None:
+    c = canvas
+    monkeypatch.setattr(ac, "_MAX_UNDO_BYTES", 1)   # 단독 보유분이 0이면 예산과 무관
+    _three(c)
+    for _ in range(ac._MAX_UNDO_STEPS + 10):
+        c._push_undo()
+    assert len(c._undo_stack) == ac._MAX_UNDO_STEPS
+
+
+def test_unique_mask_bytes_excludes_live(canvas: AnnotationCanvas) -> None:
+    c = canvas
+    _three(c)
+    s = c._snapshot_annotations()
+    live = {id(a.mask) for a in c._annotations}
+    assert ac._unique_mask_bytes([s], live) == 0
+    assert ac._unique_mask_bytes([s], {id(c._annotations[0].mask)}) == 2 * H * W

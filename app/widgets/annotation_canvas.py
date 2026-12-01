@@ -3,7 +3,7 @@ import copy
 import threading
 import weakref
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import cv2
@@ -1603,9 +1603,10 @@ class AnnotationCanvas(QWidget):
         self._undo_stack.append(snap)
         # GitHub #35 — 개수 캡(30)은 소형 이미지 보호용으로 유지, 바이트 예산은 대형
         # 이미지(마스크 1개당 수십MB)에서 개수 캡보다 먼저 작동하는 실질 상한이다.
+        live = {id(a.mask) for a in self._annotations if a.mask is not None}
         while len(self._undo_stack) > 1 and (
             len(self._undo_stack) > _MAX_UNDO_STEPS
-            or _unique_mask_bytes(self._undo_stack) > _MAX_UNDO_BYTES
+            or _unique_mask_bytes(self._undo_stack, live) > _MAX_UNDO_BYTES
         ):
             self._undo_stack.pop(0)
 
@@ -1625,13 +1626,13 @@ class AnnotationCanvas(QWidget):
     def _do_save(self, sync: bool = False) -> None:
         if self._image_path is None or self._pixmap is None:
             return
-        # 리스트만 shallow 복사 — mask 배열은 rle_encode 가 읽기만 하므로 복사 불필요.
-        # 저장 스레드가 읽는 동안 제자리 수정되지 않도록 메인 스레드에서 먼저 잠근다
-        # (이후 편집은 _own_mask 가 복사본에 쓴다) — 잠긴 배열은 rle 캐시 대상이 된다.
+        # 마스크 배열은 복사하지 않고 잠근다(이후 편집은 _own_mask 가 복사본에 쓴다 —
+        # 잠긴 배열은 rle 캐시 대상). 저장 스레드는 항목 자체를 shallow 복사해, 메인
+        # 스레드가 _own_mask 로 item.mask 를 교체해도 잠근 그 배열만 읽는다.
         path = self._image_path
         w, h = self._img_w, self._img_h
         self._lock_masks()
-        anns_snap = list(self._annotations)
+        anns_snap = [replace(a) for a in self._annotations]
 
         def _save() -> None:
             try:
@@ -2094,18 +2095,16 @@ def _compute_mask_bbox(mask: np.ndarray, margin: int = 1) -> tuple[int, int, int
     return x0, y0, x1, y1
 
 
-def _annotations_mask_bytes(anns: list[AnnotationItem]) -> int:
-    """스냅샷(어노테이션 목록) 하나가 차지하는 마스크 바이트 총량.
-    polygon은 points(튜플 리스트)만 가져 사실상 0바이트 — brush_mask만 집계한다."""
-    return sum(a.mask.nbytes for a in anns if a.mask is not None)
-
-
-def _unique_mask_bytes(snapshots: list[list[AnnotationItem]]) -> int:
-    """여러 스냅샷의 마스크 총 바이트 — COW로 공유된 배열은 id() 기준 한 번만 센다."""
+def _unique_mask_bytes(snapshots: list[list[AnnotationItem]],
+                       live: set[int] | None = None) -> int:
+    """여러 스냅샷의 마스크 총 바이트 — COW로 공유된 배열은 id() 기준 한 번만 센다.
+    live(현재 어노테이션 마스크의 id 집합)에 든 배열은 현재 상태가 어차피 들고 있으므로
+    세지 않는다 — Undo가 현재 상태 위에 추가로 붙잡는 메모리만 잰다."""
     seen: dict[int, int] = {}
+    skip = live or ()
     for anns in snapshots:
         for a in anns:
-            if a.mask is not None:
+            if a.mask is not None and id(a.mask) not in skip:
                 seen[id(a.mask)] = a.mask.nbytes
     return sum(seen.values())
 
