@@ -1,6 +1,7 @@
 """어노테이션 캔버스 — QPainter 기반 Polygon / Brush / Eraser / Select / Pan 도구."""
 import copy
 import threading
+import weakref
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
@@ -2038,7 +2039,44 @@ def _polygon_touches_mask_local(
     region_local = region_mask[y0:y1, x0:x1]
     return _local_masks_touch(polygon_local, region_local, include_four_neighbor)
 
+# 잠긴(읽기 전용) 마스크의 bbox 캐시 — 20MP 배열 스캔(~1ms/개)을 편집마다 N번 반복하지 않는다.
+# 배열은 약한 참조로만 잡고(메모리 비점유), ref() is mask 로 id 재사용을 막는다.
+# 쓰기 가능 마스크는 제자리 수정될 수 있어 캐시하지 않는다(annotation_store._cacheable).
+_BBOX_CACHE_MAX = 128
+_bbox_cache: "OrderedDict[tuple, tuple[weakref.ref, tuple | None]]" = OrderedDict()
+_bbox_cache_lock = threading.RLock()
+
+
+def _bbox_cache_clear() -> None:
+    with _bbox_cache_lock:
+        _bbox_cache.clear()
+
+
 def _mask_bbox(mask: np.ndarray, margin: int = 1) -> tuple[int, int, int, int] | None:
+    if not store._cacheable(mask):
+        return _compute_mask_bbox(mask, margin)
+    key = (id(mask), margin)
+    with _bbox_cache_lock:
+        hit = _bbox_cache.get(key)
+        if hit is not None and hit[0]() is mask:
+            _bbox_cache.move_to_end(key)
+            return hit[1]
+    bbox = _compute_mask_bbox(mask, margin)
+
+    def _drop(r, k=key):
+        with _bbox_cache_lock:
+            if _bbox_cache.get(k, (None,))[0] is r:
+                del _bbox_cache[k]
+
+    with _bbox_cache_lock:
+        _bbox_cache[key] = (weakref.ref(mask, _drop), bbox)
+        _bbox_cache.move_to_end(key)
+        while len(_bbox_cache) > _BBOX_CACHE_MAX:
+            _bbox_cache.popitem(last=False)
+    return bbox
+
+
+def _compute_mask_bbox(mask: np.ndarray, margin: int = 1) -> tuple[int, int, int, int] | None:
     """0이 아닌 영역의 바운딩 박스를 반환 (margin px 여유 포함, 이미지 경계로 클리핑).
     margin=1 은 dilate(3x3, iterations=1)가 필요로 하는 테두리 1px을 확보하기 위함 —
     원본 전체 프레임에서 dilate 했을 때와 동일한 결과가 나오도록 보장한다.

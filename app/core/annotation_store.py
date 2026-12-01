@@ -50,14 +50,38 @@ class AnnotationItem:
 
 # ── 클래스 I/O ────────────────────────────────────────────────────────────────
 
+# classes.json 파싱 결과 캐시 — 오버레이 rebuild 마다 파일을 다시 읽지 않는다.
+# 키는 (경로, mtime_ns, size). save_classes 는 무조건 무효화한다(mtime 해상도 방어).
+_classes_cache: "tuple[tuple, list[ClassDef]] | None" = None
+_classes_cache_lock = threading.Lock()
+
+
+def _classes_cache_clear() -> None:
+    global _classes_cache
+    with _classes_cache_lock:
+        _classes_cache = None
+
+
 def load_classes() -> list[ClassDef]:
-    if not _project.classes_file().exists():
-        return _default_classes()
+    global _classes_cache
+    f = _project.classes_file()
     try:
-        data = json.loads(_project.classes_file().read_text(encoding="utf-8"))
-        return [ClassDef(**c) for c in data]
+        st = f.stat()
+    except OSError:
+        return _default_classes()
+    key = (str(f), st.st_mtime_ns, st.st_size)
+    with _classes_cache_lock:
+        hit = _classes_cache
+    if hit is not None and hit[0] == key:
+        return list(hit[1])
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        classes = [ClassDef(**c) for c in data]
     except Exception:
         return _default_classes()
+    with _classes_cache_lock:
+        _classes_cache = (key, classes)
+    return list(classes)
 
 
 def save_classes(classes: list[ClassDef]) -> None:
@@ -67,6 +91,7 @@ def save_classes(classes: list[ClassDef]) -> None:
                     for c in classes], ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    _classes_cache_clear()
 
 
 def _default_classes() -> list[ClassDef]:
