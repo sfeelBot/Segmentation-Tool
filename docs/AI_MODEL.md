@@ -239,6 +239,16 @@ TrainingConfig 수신
   emit training_finished
 ```
 
+### 이미지 캐시와 학습 속도 (`app/core/image_cache.py`)
+
+학습 시 `projects/<name>/cache/` 에 디코딩된 RGB 와 마스크를 `.npy` memmap 으로 저장해
+대형 이미지의 반복 디코딩을 없앤다(20MP 이미지당 약 80MB). 첫 epoch 에 지연 생성되며
+이미지·어노테이션의 mtime/크기가 바뀌면 자동 무효화된다. 삭제해도 안전하다 — 폴더를 지우거나
+`image_cache.clear_cache()` 를 호출하면 다음 학습이 다시 만들고, 캐시를 만들 수 없으면(디스크 부족 등)
+기존 디코딩 경로로 폴백한다. `projects/*/cache/` 는 git 에서 제외된다. 학습 루프는 `_prefetch`
+스레드로 다음 배치를 미리 준비해 연산과 겹치며, CPU 학습 시 `_tune_cpu` 가 스레드 수를 논리 코어 수로,
+모델을 channels_last 로 설정하고 학습 후 복원한다.
+
 ### Mixed Precision (AMP)
 
 **AMP = Automatic Mixed Precision** — FP32 와 FP16 을 자동으로 혼합해 학습.
