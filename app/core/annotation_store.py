@@ -1,6 +1,8 @@
 """JSON 어노테이션 읽기·쓰기 + RLE 코덱."""
 import json
+import threading
 import uuid
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -145,7 +147,10 @@ def save(image_path: Path, annotations: list[AnnotationItem],
                 "order": i,
                 "points": [[p[0], p[1]] for p in a.points],
             })
-        elif a.type == "brush_mask" and a.mask is not None and a.mask.any():
+        elif a.type == "brush_mask" and a.mask is not None:
+            rle = rle_encode(a.mask)
+            if not rle:   # 빈 마스크는 저장하지 않음 — 별도 mask.any() 전체 스캔 불필요
+                continue
             ann_list.append({
                 "annotation_id": a.annotation_id,
                 "class_id": a.class_id,
@@ -153,7 +158,7 @@ def save(image_path: Path, annotations: list[AnnotationItem],
                 "order": i,
                 "width": a.width,
                 "height": a.height,
-                "rle": rle_encode(a.mask),
+                "rle": rle,
             })
 
     doc = {
@@ -253,13 +258,27 @@ def set_ok_and_clear_annotations(image_path: Path) -> None:
 
 # ── RLE コーデック ─────────────────────────────────────────────────────────────
 
-def rle_encode(mask: np.ndarray) -> str:
-    """numpy 벡터 연산으로 RLE 인코딩.
-    .copy() 로 스냅샷을 만들어 백그라운드 스레드 경쟁 조건 방지."""
-    flat = mask.flatten()          # 항상 복사본 → 이후 메인 스레드 수정 영향 없음
-    flat = (flat != 0).view(np.uint8)
-    if not flat.any():
+# 읽기 전용(잠금) 마스크의 인코딩 결과 캐시 — 변경 없는 재저장 시 20MP 마스크를 다시
+# 훑지 않는다. 강한 참조로 배열을 붙들어 id 재사용을 막고, 쓰기 가능 배열은 캐시하지 않는다.
+_RLE_CACHE_MAX = 64
+_rle_cache: "OrderedDict[int, tuple[np.ndarray, str]]" = OrderedDict()
+_rle_cache_lock = threading.Lock()
+
+
+def _rle_cache_clear() -> None:
+    with _rle_cache_lock:
+        _rle_cache.clear()
+
+
+def _encode_rows(mask: np.ndarray) -> str:
+    """0이 아닌 행 범위만 평탄화해 인코딩한다(밖의 행은 전부 0이라 run 목록이 같다)."""
+    rows = mask.any(axis=1)
+    if not rows.any():
         return ""
+    row0 = int(rows.argmax())
+    row1 = len(rows) - int(rows[::-1].argmax())
+    flat = mask[row0:row1].flatten()   # 항상 복사본 → 이후 메인 스레드 수정 영향 없음
+    flat = (flat != 0).view(np.uint8)
     # int8로 캐스팅 후 diff — uint8 그대로 diff하면 1→0 하강엣지(-1)가
     # 부호없는 정수 언더플로우로 255가 되어 diff==-1 매칭이 항상 실패한다 (BUG-002).
     diff   = np.diff(flat.astype(np.int8), prepend=np.int8(0), append=np.int8(0))
@@ -271,9 +290,28 @@ def rle_encode(mask: np.ndarray) -> str:
         return ""
     lengths = ends[:n] - starts[:n]
     pairs   = np.empty(n * 2, dtype=np.int64)
-    pairs[0::2] = starts[:n]
+    pairs[0::2] = starts[:n] + row0 * mask.shape[1]
     pairs[1::2] = lengths
     return " ".join(map(str, pairs.tolist()))
+
+
+def rle_encode(mask: np.ndarray) -> str:
+    """numpy 벡터 연산으로 RLE 인코딩(행 범위 한정 + 잠금 마스크 결과 캐시)."""
+    if mask.flags.writeable:
+        return _encode_rows(mask)
+    key = id(mask)
+    with _rle_cache_lock:
+        hit = _rle_cache.get(key)
+        if hit is not None and hit[0] is mask:
+            _rle_cache.move_to_end(key)
+            return hit[1]
+    rle = _encode_rows(mask)
+    with _rle_cache_lock:
+        _rle_cache[key] = (mask, rle)
+        _rle_cache.move_to_end(key)
+        while len(_rle_cache) > _RLE_CACHE_MAX:
+            _rle_cache.popitem(last=False)
+    return rle
 
 
 def rle_decode(rle: str, height: int, width: int) -> np.ndarray:

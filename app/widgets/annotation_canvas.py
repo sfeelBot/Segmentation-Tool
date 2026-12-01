@@ -1624,9 +1624,12 @@ class AnnotationCanvas(QWidget):
     def _do_save(self, sync: bool = False) -> None:
         if self._image_path is None or self._pixmap is None:
             return
-        # 리스트만 shallow 복사 — mask 배열은 rle_encode 가 읽기만 하므로 복사 불필요
+        # 리스트만 shallow 복사 — mask 배열은 rle_encode 가 읽기만 하므로 복사 불필요.
+        # 저장 스레드가 읽는 동안 제자리 수정되지 않도록 메인 스레드에서 먼저 잠근다
+        # (이후 편집은 _own_mask 가 복사본에 쓴다) — 잠긴 배열은 rle 캐시 대상이 된다.
         path = self._image_path
         w, h = self._img_w, self._img_h
+        self._lock_masks()
         anns_snap = list(self._annotations)
 
         def _save() -> None:
