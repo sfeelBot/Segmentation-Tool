@@ -332,14 +332,16 @@ def rle_encode(mask: np.ndarray) -> str:
 
 
 def rle_decode(rle: str, height: int, width: int) -> np.ndarray:
-    """numpy 파싱으로 RLE 디코딩."""
-    flat = np.zeros(height * width, dtype=np.uint8)
+    """numpy 파싱으로 RLE 디코딩. base 없는 배열을 돌려준다(view 의 쓰기 가능 base 때문에
+    _cacheable 이 False 가 되지 않도록)."""
+    m = np.zeros((height, width), dtype=np.uint8)
+    flat = m.reshape(-1)  # m 의 view — 쓰기는 m 에 반영
     s = rle.strip()
     if not s:
-        return flat.reshape(height, width)
+        return m
     arr = np.fromstring(s, dtype=np.int64, sep=" ")
     starts  = arr[0::2].tolist()
     lengths = arr[1::2].tolist()
     for st, ln in zip(starts, lengths):
         flat[st: st + ln] = 1
-    return flat.reshape(height, width)
+    return m

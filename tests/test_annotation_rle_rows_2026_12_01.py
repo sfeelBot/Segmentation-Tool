@@ -220,3 +220,26 @@ def test_canvas_do_save_locks_masks(ann_dir):
     c._annotations = [AnnotationItem("a", 1, "brush_mask", mask=m, width=60, height=60)]
     c._do_save(sync=True)
     assert not m.flags.writeable
+
+
+def test_decoded_locked_mask_is_cacheable(counter):
+    rle = store.rle_encode(_blob(50, 60, 3))
+    m = store.rle_decode(rle, 50, 60)
+    assert m.base is None and m.dtype == np.uint8 and m.flags.c_contiguous
+    m.setflags(write=False)
+    assert store._cacheable(m)
+    n = len(counter)
+    store.rle_encode(m); store.rle_encode(m)
+    assert len(counter) == n + 1
+
+
+@pytest.mark.parametrize("kind", ["empty", "full", "rand0", "rand1"])
+def test_decode_encode_roundtrip(kind):
+    rng = np.random.default_rng(7)
+    shape = (13, 17)
+    m = {"empty": np.zeros(shape, np.uint8), "full": np.ones(shape, np.uint8),
+         "rand0": (rng.random(shape) > .5).astype(np.uint8),
+         "rand1": (rng.random(shape) > .9).astype(np.uint8)}[kind]
+    d = store.rle_decode(store.rle_encode(m), *shape)
+    assert d.shape == shape and np.array_equal(d, m) and d.base is None
+    assert store.rle_decode("  ", *shape).base is None
