@@ -102,7 +102,7 @@ def test_training_restores_threads_and_layout_after_normal_run(monkeypatch, tmp_
     _worker(monkeypatch, tmp_path, model)._train()
     assert torch.get_num_threads() == keep_threads
     assert model.conv.weight.stride() == NCHW
-    ckpt = torch.load(tmp_path / "best.pt", weights_only=True)
+    ckpt = torch.load(next(tmp_path.glob("*best.pt")), weights_only=True)
     fresh = _ConvNet()
     fresh.load_state_dict(ckpt["model_state_dict"], strict=True)
 
