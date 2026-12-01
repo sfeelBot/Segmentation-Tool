@@ -1091,10 +1091,11 @@ class AnnotationCanvas(QWidget):
         # 지우개 영역과 겹치는 폴리곤을 brush_mask로 변환
         self._rasterize_polygons_touching(self._brush_np)
         sub_bool = sub != 0
-        # bbox 서브영역만 처리
+        # bbox 서브영역만 처리 — 실제로 지워지는 마스크만 COW 복사
         for ann in self._annotations:
-            if ann.type == "brush_mask" and ann.mask is not None:
-                ann.mask[y0:y1, x0:x1][sub_bool] = 0
+            if ann.type == "brush_mask" and ann.mask is not None \
+                    and ann.mask[y0:y1, x0:x1][sub_bool].any():
+                self._own_mask(ann)[y0:y1, x0:x1][sub_bool] = 0
         # 빈 마스크 제거 — bbox 단락 평가
         self._annotations = [
             a for a in self._annotations
@@ -1250,8 +1251,9 @@ class AnnotationCanvas(QWidget):
         flood_sub = (labels_sub == comp_id)
 
         for ann in self._annotations:
-            if ann.class_id == hit_class and ann.type == "brush_mask" and ann.mask is not None:
-                ann.mask[by0:by1, bx0:bx1][flood_sub] = 0
+            if ann.class_id == hit_class and ann.type == "brush_mask" and ann.mask is not None \
+                    and ann.mask[by0:by1, bx0:bx1][flood_sub].any():
+                self._own_mask(ann)[by0:by1, bx0:bx1][flood_sub] = 0
         self._annotations = [
             a for a in self._annotations
             if not (a.type == "brush_mask" and a.mask is not None and not a.mask.any())
@@ -1288,7 +1290,8 @@ class AnnotationCanvas(QWidget):
             if ann is not new_ann and ann.type == "brush_mask" and ann.mask is not None:
                 sub = ann.mask[y0:y1, x0:x1]
                 had_bbox_pixels[ann.annotation_id] = bool(sub.any())
-                sub[new_bool] = 0
+                if sub[new_bool].any():   # 겹칠 때만 COW 복사(무관한 마스크 헛복사 방지)
+                    self._own_mask(ann)[y0:y1, x0:x1][new_bool] = 0
 
         # ── 2. 빈 마스크 제거 — bbox 로 단락 평가, 예외적인 경우만 전체 스캔 ────
         def _has_pixels(a: AnnotationItem) -> bool:
@@ -1543,12 +1546,19 @@ class AnnotationCanvas(QWidget):
         self._schedule_save()
         self.update()
 
+    def _lock_masks(self) -> None:
+        for a in self._annotations:
+            if a.mask is not None:
+                a.mask.setflags(write=False)
+
     def _snapshot_annotations(self) -> list[AnnotationItem]:
-        """self._annotations 의 독립적인 딥카피 동등물을 numpy 네이티브 복사로 생성.
-        copy.deepcopy는 numpy 배열을 pickle 경로(__reduce__)로 복사해 .copy()(memcpy)
-        보다 훨씬 느리다 — brush_mask 전체 해상도 마스크가 여러 개 있으면 체감 지연의
-        직접 원인이었다(GitHub 성능 리포트). points는 튜플 리스트라 얕은 리스트 복사로도
-        완전히 독립적(튜플은 불변, 원본 리스트를 in-place mutate하는 코드 없음 — grep 확인됨)."""
+        """self._annotations 의 스냅샷 — copy-on-write (2026-12-01).
+        마스크는 복사하지 않고 같은 배열을 공유하되 읽기 전용으로 잠근다(20MP 마스크
+        100개 복사 = 117ms·+1GB 였음). 기존 마스크를 제자리 수정하는 곳은 반드시
+        _own_mask() 로 받은 배열에 써야 하며, 빠뜨리면 잠긴 배열 쓰기로 ValueError 가
+        나 조용한 Undo 오염 대신 시끄럽게 실패한다. AnnotationItem 은 새 객체라
+        class_id/order/points 재할당은 스냅샷에 새지 않는다(points 는 튜플 리스트 복사)."""
+        self._lock_masks()
         return [
             AnnotationItem(
                 annotation_id=a.annotation_id,
@@ -1556,12 +1566,21 @@ class AnnotationCanvas(QWidget):
                 type=a.type,
                 order=a.order,
                 points=list(a.points),
-                mask=(a.mask.copy() if a.mask is not None else None),
+                mask=a.mask,
                 width=a.width,
                 height=a.height,
             )
             for a in self._annotations
         ]
+
+    def _own_mask(self, ann: AnnotationItem) -> np.ndarray:
+        """제자리 수정 전에 호출 — 잠긴(스냅샷·스레드와 공유 가능) 마스크면 복사본으로
+        ann.mask 를 교체한다. 원래 배열은 건드리지 않는다."""
+        if ann.mask is None:
+            raise ValueError(f"brush mask 없음: {ann.annotation_id}")
+        if not ann.mask.flags.writeable:
+            ann.mask = ann.mask.copy()
+        return ann.mask
 
     def _push_undo(self) -> None:
         # 대형 이미지 + brush_mask 수백 개 상태에서 스냅샷이 메모리 부족으로 실패할
@@ -1572,6 +1591,9 @@ class AnnotationCanvas(QWidget):
         try:
             snap = self._snapshot_annotations()
         except MemoryError as exc:
+            # 스냅샷이 없어도 오버레이/저장 스레드가 같은 배열을 읽을 수 있으므로 잠근다
+            # — 이어지는 편집은 _own_mask 로 복사본에 쓴다.
+            self._lock_masks()
             from app.core.logger import get_logger
             get_logger(__name__).warning(
                 f"undo 스냅샷 생성 실패(메모리 부족) — 이번 편집은 undo 불가: {exc}"
@@ -1582,7 +1604,7 @@ class AnnotationCanvas(QWidget):
         # 이미지(마스크 1개당 수십MB)에서 개수 캡보다 먼저 작동하는 실질 상한이다.
         while len(self._undo_stack) > 1 and (
             len(self._undo_stack) > _MAX_UNDO_STEPS
-            or sum(_annotations_mask_bytes(s) for s in self._undo_stack) > _MAX_UNDO_BYTES
+            or _unique_mask_bytes(self._undo_stack) > _MAX_UNDO_BYTES
         ):
             self._undo_stack.pop(0)
 
@@ -2035,6 +2057,16 @@ def _annotations_mask_bytes(anns: list[AnnotationItem]) -> int:
     """스냅샷(어노테이션 목록) 하나가 차지하는 마스크 바이트 총량.
     polygon은 points(튜플 리스트)만 가져 사실상 0바이트 — brush_mask만 집계한다."""
     return sum(a.mask.nbytes for a in anns if a.mask is not None)
+
+
+def _unique_mask_bytes(snapshots: list[list[AnnotationItem]]) -> int:
+    """여러 스냅샷의 마스크 총 바이트 — COW로 공유된 배열은 id() 기준 한 번만 센다."""
+    seen: dict[int, int] = {}
+    for anns in snapshots:
+        for a in anns:
+            if a.mask is not None:
+                seen[id(a.mask)] = a.mask.nbytes
+    return sum(seen.values())
 
 
 def _floodfill_interior(walls: np.ndarray) -> np.ndarray | None:
