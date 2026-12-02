@@ -75,6 +75,10 @@ class SegmentationDataset(Dataset):
         # raw memmap 캐시 — 생성 실패한 이미지는 이후 legacy 경로로 (이미지별, 재시도 안 함)
         self._use_cache = use_cache
         self._cache_unavailable: set[Path] = set()
+        if use_cache and self._cache_dir.is_dir():
+            n = _image_cache.prune_cache((p.name for p, _ in self._pairs), self._cache_dir)
+            if n:
+                log.info(f"삭제된 이미지의 캐시 파일 {n}개 정리")
         # resize 모드(검증 세트) 리사이즈 결과 메모: img_path → (stat 키, img_np, mask_np)
         # ponytail: 검증 이미지 수 × 0.8MB(512²) 무제한 — 수천 장이면 상한 필요.
         self._resized_memo: dict[Path, tuple] = {}
