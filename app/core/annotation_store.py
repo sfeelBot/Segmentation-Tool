@@ -1,6 +1,9 @@
 """JSON 어노테이션 읽기·쓰기 + RLE 코덱."""
 import json
+import threading
 import uuid
+import weakref
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -47,14 +50,38 @@ class AnnotationItem:
 
 # ── 클래스 I/O ────────────────────────────────────────────────────────────────
 
+# classes.json 파싱 결과 캐시 — 오버레이 rebuild 마다 파일을 다시 읽지 않는다.
+# 키는 (경로, mtime_ns, size). save_classes 는 무조건 무효화한다(mtime 해상도 방어).
+_classes_cache: "tuple[tuple, list[ClassDef]] | None" = None
+_classes_cache_lock = threading.Lock()
+
+
+def _classes_cache_clear() -> None:
+    global _classes_cache
+    with _classes_cache_lock:
+        _classes_cache = None
+
+
 def load_classes() -> list[ClassDef]:
-    if not _project.classes_file().exists():
-        return _default_classes()
+    global _classes_cache
+    f = _project.classes_file()
     try:
-        data = json.loads(_project.classes_file().read_text(encoding="utf-8"))
-        return [ClassDef(**c) for c in data]
+        st = f.stat()
+    except OSError:
+        return _default_classes()
+    key = (str(f), st.st_mtime_ns, st.st_size)
+    with _classes_cache_lock:
+        hit = _classes_cache
+    if hit is not None and hit[0] == key:
+        return list(hit[1])
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+        classes = [ClassDef(**c) for c in data]
     except Exception:
         return _default_classes()
+    with _classes_cache_lock:
+        _classes_cache = (key, classes)
+    return list(classes)
 
 
 def save_classes(classes: list[ClassDef]) -> None:
@@ -64,6 +91,7 @@ def save_classes(classes: list[ClassDef]) -> None:
                     for c in classes], ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    _classes_cache_clear()
 
 
 def _default_classes() -> list[ClassDef]:
@@ -145,7 +173,10 @@ def save(image_path: Path, annotations: list[AnnotationItem],
                 "order": i,
                 "points": [[p[0], p[1]] for p in a.points],
             })
-        elif a.type == "brush_mask" and a.mask is not None and a.mask.any():
+        elif a.type == "brush_mask" and a.mask is not None:
+            rle = rle_encode(a.mask)
+            if not rle:   # 빈 마스크는 저장하지 않음 — 별도 mask.any() 전체 스캔 불필요
+                continue
             ann_list.append({
                 "annotation_id": a.annotation_id,
                 "class_id": a.class_id,
@@ -153,7 +184,7 @@ def save(image_path: Path, annotations: list[AnnotationItem],
                 "order": i,
                 "width": a.width,
                 "height": a.height,
-                "rle": rle_encode(a.mask),
+                "rle": rle,
             })
 
     doc = {
@@ -253,13 +284,37 @@ def set_ok_and_clear_annotations(image_path: Path) -> None:
 
 # ── RLE コーデック ─────────────────────────────────────────────────────────────
 
-def rle_encode(mask: np.ndarray) -> str:
-    """numpy 벡터 연산으로 RLE 인코딩.
-    .copy() 로 스냅샷을 만들어 백그라운드 스레드 경쟁 조건 방지."""
-    flat = mask.flatten()          # 항상 복사본 → 이후 메인 스레드 수정 영향 없음
-    flat = (flat != 0).view(np.uint8)
-    if not flat.any():
+# 읽기 전용(잠금) 마스크의 인코딩 결과 캐시 — 변경 없는 재저장 시 20MP 마스크를 다시
+# 훑지 않는다. 배열은 약한 참조로만 잡아(undo 메모리 예산 밖에서 마스크를 붙들지 않음)
+# 죽은 배열의 항목은 콜백이 지우고, 적중 시 ref() is mask 로 id 재사용을 막는다.
+# 쓰기 가능 배열(또는 쓰기 가능 base 의 뷰)은 캐시하지 않는다.
+# 콜백은 GC 시점에 락 보유 중인 같은 스레드에서 재진입할 수 있어 RLock 을 쓴다.
+_RLE_CACHE_MAX = 64
+_rle_cache: "OrderedDict[int, tuple[weakref.ref, str]]" = OrderedDict()
+_rle_cache_lock = threading.RLock()
+
+
+def _rle_cache_clear() -> None:
+    with _rle_cache_lock:
+        _rle_cache.clear()
+
+
+def _cacheable(mask: np.ndarray) -> bool:
+    if mask.flags.writeable:
+        return False
+    base_flags = getattr(mask.base, "flags", None)
+    return base_flags is None or not base_flags.writeable
+
+
+def _encode_rows(mask: np.ndarray) -> str:
+    """0이 아닌 행 범위만 평탄화해 인코딩한다(밖의 행은 전부 0이라 run 목록이 같다)."""
+    rows = mask.any(axis=1)
+    if not rows.any():
         return ""
+    row0 = int(rows.argmax())
+    row1 = len(rows) - int(rows[::-1].argmax())
+    flat = mask[row0:row1].flatten()   # 항상 복사본 → 이후 메인 스레드 수정 영향 없음
+    flat = (flat != 0).view(np.uint8)
     # int8로 캐스팅 후 diff — uint8 그대로 diff하면 1→0 하강엣지(-1)가
     # 부호없는 정수 언더플로우로 255가 되어 diff==-1 매칭이 항상 실패한다 (BUG-002).
     diff   = np.diff(flat.astype(np.int8), prepend=np.int8(0), append=np.int8(0))
@@ -271,20 +326,47 @@ def rle_encode(mask: np.ndarray) -> str:
         return ""
     lengths = ends[:n] - starts[:n]
     pairs   = np.empty(n * 2, dtype=np.int64)
-    pairs[0::2] = starts[:n]
+    pairs[0::2] = starts[:n] + row0 * mask.shape[1]
     pairs[1::2] = lengths
     return " ".join(map(str, pairs.tolist()))
 
 
+def rle_encode(mask: np.ndarray) -> str:
+    """numpy 벡터 연산으로 RLE 인코딩(행 범위 한정 + 잠금 마스크 결과 캐시)."""
+    if not _cacheable(mask):
+        return _encode_rows(mask)
+    key = id(mask)
+    with _rle_cache_lock:
+        hit = _rle_cache.get(key)
+        if hit is not None and hit[0]() is mask:
+            _rle_cache.move_to_end(key)
+            return hit[1]
+    rle = _encode_rows(mask)
+
+    def _drop(r, k=key):
+        with _rle_cache_lock:
+            if _rle_cache.get(k, (None,))[0] is r:
+                del _rle_cache[k]
+
+    with _rle_cache_lock:
+        _rle_cache[key] = (weakref.ref(mask, _drop), rle)
+        _rle_cache.move_to_end(key)
+        while len(_rle_cache) > _RLE_CACHE_MAX:
+            _rle_cache.popitem(last=False)
+    return rle
+
+
 def rle_decode(rle: str, height: int, width: int) -> np.ndarray:
-    """numpy 파싱으로 RLE 디코딩."""
-    flat = np.zeros(height * width, dtype=np.uint8)
+    """numpy 파싱으로 RLE 디코딩. base 없는 배열을 돌려준다(view 의 쓰기 가능 base 때문에
+    _cacheable 이 False 가 되지 않도록)."""
+    m = np.zeros((height, width), dtype=np.uint8)
+    flat = m.reshape(-1)  # m 의 view — 쓰기는 m 에 반영
     s = rle.strip()
     if not s:
-        return flat.reshape(height, width)
+        return m
     arr = np.fromstring(s, dtype=np.int64, sep=" ")
     starts  = arr[0::2].tolist()
     lengths = arr[1::2].tolist()
     for st, ln in zip(starts, lengths):
         flat[st: st + ln] = 1
-    return flat.reshape(height, width)
+    return m

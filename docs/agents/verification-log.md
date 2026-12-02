@@ -3893,3 +3893,15 @@ P0 성능 개선 파일 unchanged 확인, view_transform 추출은 순수 1:1 �
 - 학습 탭 골든 패스(TrainingTab 큐 → 실제 QThread TrainerWorker, CPU, simple_unet 프리셋, 이미지 5장·클래스 2개): cache/ 15개 생성, epoch_done·checkpoint_saved 시그널, *_epoch_*.pt/*_best.pt/training_metrics.json, epoch2~ data=0.00~0.01s, 2회 연속 학습·Stop 경로 정상, 스레드 수 전후 동일.
 - 라벨 수정 후 새 마스크 반영, 캐시 삭제 재생성, cache 경로에 파일 둔 경우 레거시 폴백, 추론(strict 로드), export에 cache 미포함, 버전/CHANGELOG/수치 정합 확인.
 - 한계: 실제 화면 마우스 조작/GPU 학습 실행은 미수행(CPU 오프스크린).
+
+---
+
+## 2026-12-01 — 라벨링 탭 성능 개선 v1.13.5 검증 (perf/label-speed-20261201, HEAD 0d85893, 기준선 12123b9)
+- 상태: 통과(PASS). 신규 P0~P2 없음. P3 1건(BUG-071: 저장이 인메모리 `order`를 갱신하지 않음, 기능 영향 없음) QA.md 등록.
+- pytest(`QT_QPA_PLATFORM=offscreen py -3.14 -m pytest -q -p no:cacheprovider`) 3회 연속: 242 passed / 0 failed 매회(exit 0), 실행 후 루트에 새 파일 없음(미추적 data/annotations/ 기존 상태 그대로).
+- 골든 패스 동등성(5472x3648 합성 A/B + 소형 S, 라벨 최대 31개 brush_mask+polygon, 폴리곤·브러시·병합·겹침·지우개·영역지우기·fill·선택이동·삭제·클래스변경·붙여넣기·Undo·A->B->A 복귀·새 캔버스 로드·비동기 자동저장 중 편집): 123단계 기준선 대비 저장 JSON 해시·오버레이 해시·마스크 해시 동일, 저장 파일 3개 바이트 동일. 잠긴 마스크 ValueError 0건. 예외 로그 없음(스크립트 단계 `move2`의 선택 비어 IndexError가 기준선·HEAD 동일하게 1건, 검증 스크립트 한계). HEAD 깊은 Undo(깊이 15) 역방향 상태가 기록된 이력과 일치.
+- 양방향 JSON 로드: 기준선/HEAD 코드가 서로의 저장 JSON을 로드해 마스크 동일, 재저장 바이트 동일.
+- 성능(bench_after_final.py 사본, 라벨 100): 설계 결과 절 수치와 ±25% 이내, 악화 항목 없음. (원본 벤치는 제거된 `_annotations_mask_bytes`를 참조해 scratchpad 사본에서 해당 한 줄만 대체.)
+- 버전: release.ini 1.13.5, CHANGELOG v1.13.5가 v1.13.4 위, v1.13.4 절 변경 없음(diff는 추가만), generate_version_info.py 성공.
+- 앱 기동(`py -3.14 main.py` 창 모드 12초): 시작 오류 없음(프로젝트 선택 대화상자에서 대기, 로그 ERROR 0). 대화상자를 실제로 조작하지 못해 실제 화면 마우스 조작은 미수행. 대신 offscreen MainWindow(탭 4개)+LabelingTab 경유 브러시/폴리곤/저장/Undo/이미지 전환 스모크 오류 0.
+- 한계: 실제 화면 육안 확인 없음, 라벨 100개 20MP에서의 편집 시퀀스 동등성은 미실시(라벨 31개까지), 저장 최초(캐시 미적중) 시간 미재측정.
