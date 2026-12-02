@@ -9,9 +9,8 @@
 
 | 역할 | 정의 파일 | 로그 파일 | 산출물 위치 |
 |---|---|---|---|
-| 리더 (Leader) | (메인 세션, 정의 파일 없음) | [leader-log.md](leader-log.md) | — (오케스트레이션 기록) |
-| 기획 (Planning) | `.claude/agents/planner.md` | [planning-log.md](planning-log.md) | [docs/roadmap.md](../roadmap.md) |
-| 스파이크 (Spike, 선행검증·필요 시에만) | `.claude/agents/spiker.md` | `spike-log.md` (필요 시 생성) | 관련 조사 문서 |
+| 리더 (Leader, 기획 포함) | (메인 세션, 정의 파일 없음) | [leader-log.md](leader-log.md) | `docs/superpowers/`, [docs/roadmap.md](../roadmap.md) |
+| SDD 구현·리뷰 | (superpowers 프롬프트) | [leader-log.md](leader-log.md)에 리더가 기록 | (코드) |
 | 디자인 (Design) | `.claude/agents/designer.md` | [design-log.md](design-log.md) | UI 목업 / Artifact |
 | 구현 (Implementation) | `.claude/agents/implementer.md` | [implementation-log.md](implementation-log.md) | (코드) |
 | 검증 (Verification) | `.claude/agents/verifier.md` | [verification-log.md](verification-log.md) | [QA.md](../../QA.md) |
@@ -29,4 +28,8 @@
 
 ## 워크플로우 순서
 
-리더 → 기획 → 구현 + 디자인(병행) → 검증 → 배포. 상세 규칙은 CLAUDE.md 참고.
+작업 크기에 따라 경로가 다르다. 여러 작업이 필요한 기능은 superpowers로 설계, 계획, SDD 구현을 진행한 뒤
+verifier가 앱을 확인한다. 자세한 규칙은 [AGENTS.md](../../AGENTS.md)의 "작업 경로"를 따른다.
+
+기존 기획·스파이크 로그(`planning-log.md`, `spike-log.md`)는 이력으로 보관하고, 새 기록은
+[leader-log.md](leader-log.md)에 남긴다.

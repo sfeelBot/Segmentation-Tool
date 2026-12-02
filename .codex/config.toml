@@ -1,0 +1,6 @@
+[shell_environment_policy]
+inherit = "core"
+
+[shell_environment_policy.set]
+CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH = "1"
+PONYTAIL_SUBAGENT_MATCHER = "^(implementer|general-purpose)$"
