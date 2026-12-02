@@ -11,7 +11,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 import numpy as np
 from PIL import Image
@@ -27,7 +27,7 @@ CACHE_VERSION = 1
 # 캐시가 디스크를 끝까지 채우면 best.pt·어노테이션 저장이 실패하므로, 이만큼은 항상 비워 둔다.
 _MIN_FREE_RESERVE_BYTES = 2 * 1024**3
 
-# ponytail: 캐시 락 없음(동일 내용 덮어쓰기라 안전), 이미지 삭제 후 남은 캐시는 clear_cache() 로만 정리.
+# ponytail: 캐시 락 없음(동일 내용 덮어쓰기라 안전). 삭제된 이미지의 캐시는 데이터셋 생성 시 prune_cache() 가 정리.
 
 
 class CacheUnavailable(Exception):
@@ -153,4 +153,27 @@ def clear_cache(cache_dir: Path | None = None) -> int:
                 n += 1
             except OSError as e:
                 log.warning(f"캐시 파일 삭제 실패 {p}: {e}")
+    return n
+
+
+_CACHE_SUFFIXES = (".img.npy", ".mask.npy", ".meta.json")
+
+
+def prune_cache(valid_names: Iterable[str], cache_dir: Path | None = None) -> int:
+    """현재 이미지 목록에 없는(삭제된 이미지의) 캐시 파일을 지운다. 삭제한 파일 수를 반환."""
+    if cache_dir is None:
+        from app.core import project
+        cache_dir = project.cache_dir()
+    valid = set(valid_names)
+    n = 0
+    for p in cache_dir.glob("*"):
+        for suf in _CACHE_SUFFIXES:
+            if p.name.endswith(suf):
+                if p.name[: -len(suf)] not in valid:
+                    try:
+                        p.unlink()
+                        n += 1
+                    except OSError as e:
+                        log.warning(f"캐시 파일 삭제 실패 {p}: {e}")
+                break
     return n

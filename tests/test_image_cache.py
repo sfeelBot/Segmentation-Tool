@@ -203,3 +203,15 @@ def test_plenty_of_disk_space_works(tmp_path, monkeypatch):
                         lambda p: type("U", (), {"free": 10**15})())
     rgb, _ = get_arrays(img, ann, _render_mask, tmp_path / "c")
     assert rgb.shape == (30, 40, 3)
+
+
+def test_prune_cache_removes_only_deleted_image_files(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for name in ("keep.png", "gone.png"):
+        for suf in (".img.npy", ".mask.npy", ".meta.json"):
+            (cache / f"{name}{suf}").write_bytes(b"x")
+    (cache / "other.txt").write_text("남겨둘 파일")
+    assert image_cache.prune_cache(["keep.png"], cache) == 3
+    assert sorted(p.name for p in cache.iterdir()) == [
+        "keep.png.img.npy", "keep.png.mask.npy", "keep.png.meta.json", "other.txt"]

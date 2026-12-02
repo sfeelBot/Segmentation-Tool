@@ -55,3 +55,28 @@ def test_prefetch_overlaps_producer_and_consumer():
         time.sleep(0.05)
     # 직렬이면 0.5s, 겹치면 ~0.3s
     assert time.perf_counter() - t0 < 0.45
+
+
+def test_train_wrapper_closes_prefetch_generator_on_error():
+    from app.core import trainer as T
+
+    closed = []
+
+    def gen():
+        try:
+            yield 1
+        finally:
+            closed.append(True)
+
+    w = T.TrainerWorker.__new__(T.TrainerWorker)
+
+    def boom():
+        g = gen()
+        next(g)
+        w._batches = g
+        raise RuntimeError("학습 중 예외")
+
+    w._train_impl = boom
+    with pytest.raises(RuntimeError):
+        w._train()
+    assert closed == [True]

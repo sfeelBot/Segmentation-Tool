@@ -214,9 +214,12 @@ class TrainerWorker(QThread):
 
     def _train(self) -> None:
         self._cpu_restore = lambda: None
+        self._batches = None
         try:
             self._train_impl()
         finally:
+            if self._batches is not None:
+                self._batches.close()   # 학습 중 예외로 빠져나와도 프리페치 스레드 정리
             self._cpu_restore()
 
     def _train_impl(self) -> None:
@@ -371,7 +374,7 @@ class TrainerWorker(QThread):
             batch_wait_start = time.perf_counter()
             last_batch_signal = 0.0
             stopped_early = False
-            _batches = _prefetch(train_loader)
+            _batches = self._batches = _prefetch(train_loader)
             for batch_idx, (images, masks) in enumerate(_batches):
                 data_time += time.perf_counter() - batch_wait_start
                 if self._stop.is_set():
