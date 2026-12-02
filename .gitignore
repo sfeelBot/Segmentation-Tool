@@ -20,6 +20,7 @@ projects/manual_demo/
 projects/*/images/
 projects/*/checkpoints/
 projects/*/user_models/
+projects/*/cache/
 projects/*/images/.thumbs/
 
 # 어노테이션은 버전 관리 포함 (선택적으로 제외 가능)
@@ -57,3 +58,4 @@ htmlcov/
 *.log
 perf.log
 sample_unet.py
+data/cache/

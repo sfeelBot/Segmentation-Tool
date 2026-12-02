@@ -77,6 +77,8 @@ class Project:
     @property
     def user_models_dir(self) -> Path:  return self.path / "user_models"
     @property
+    def cache_dir(self) -> Path:        return self.path / "cache"
+    @property
     def classes_file(self) -> Path:     return self.path / "classes.json"
     @property
     def meta_file(self) -> Path:        return self.path / PROJECT_META_FILE
@@ -246,6 +248,11 @@ def checkpoints_dir() -> Path:
 def user_models_dir() -> Path:
     p = current()
     return p.user_models_dir if p else _fallback() / "user_models"
+
+
+def cache_dir() -> Path:
+    p = current()
+    return p.cache_dir if p else _fallback() / "cache"
 
 
 def classes_file() -> Path:

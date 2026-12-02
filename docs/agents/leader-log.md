@@ -2198,3 +2198,9 @@ BUG-053/054/055/056 전부 PASS, 수정 전 코드(`6e76404`, `be095d9`)에서�
   중복이라 닫음 → 일반 merge로 PR #44 병합(`8973ec2`, 버전 커밋 SHA 보존) → 태그는 `zone-v1.19.5` 하나로 묶어 `8973ec2`에
   생성·push(zone-v1.19.2~4는 만들지 않음). release.ini 1.19.5·CHANGELOG `[zone-v1.19.5]` 일치 확인. main 역병합 없음.
   보류: perf/training-speed-20261130(v1.13.4)은 continual training 이후 재결정, main 작업 폴더의 출처 불명 미커밋 변경은 손대지 않음.
+
+- **2026-12-01 — main 라벨링 탭 20MP 편집 성능 개선(SDD, v1.13.5)**: 사용자 요청("라벨링과 라벨링 수정 등을 할 때 느림" — 브러시·폴리곤 닫기·이미지 전환, 20MP, 라벨 ≤100) → 계측 에이전트(코드 무수정) → 사용자 승인(2026-12-01, "다른 세션에 알림"; 학습속도·병합 세션에 통지) → 설계 `docs/superpowers/specs/2026-12-01-labeling-perf-design.md`·계획 4작업 → SDD(Task 1 Undo copy-on-write+마스크 잠금 불변식, Task 2 행 범위 RLE+약한 참조 인코딩 캐시(수정 라운드 2회: 강한 참조→약한 참조, `rle_decode` 소유 배열), Task 3 오버레이 bbox·클래스 캐시, Task 4 재측정·버전) → 최종 리뷰(With fixes) → 수정 wave 1회(Undo 예산 정책, 문서 "부분 달성", `.superpowers` 추적 해제, 저장 스냅샷 `replace`) + 재리뷰 Approved → verifier 통과(골든 123단계 기준선과 저장 JSON·마스크·오버레이 동일, 242 passed ×3). 브랜치 `perf/label-speed-20261201`(origin/main 12123b9 기준 rebase), 최종 커밋 0d85893 + 로그/QA 커밋. push·병합은 병합 조율 세션/사용자 결정 대기.
+  - Ruling: Task 1 리뷰 Minor 1(Undo 예산 정책 변경)은 당시 범위 밖으로 보류했다가 최종 리뷰에서 수정 wave로 반영 — 틀렸다면 라벨 100개 20MP에서 Undo 단계가 1로 고정(변경 전과 동일).
+  - Ruling: Task 2 수정 라운드 2의 한 줄 변경(`rle_decode` 소유 배열)은 별도 재리뷰 없이 최종 리뷰·verifier에 포함 — 틀렸다면 디코딩 마스크 속성 차이가 최종 단계에서 드러남(드러나지 않음).
+  - Ruling: BUG-071(P3, 인메모리 `AnnotationItem.order`가 저장 후 갱신되지 않음, 저장 JSON·화면 무영향)은 수정하지 않고 Open으로 둠 — 기준선의 의도하지 않은 부작용이고 읽는 곳이 없음 — 틀렸다면 드문 경로에서 순서 값이 어긋남(다음 저장이 덮어씀).
+  - 알려진 한계: 폴리곤 닫기 같은 클래스 접촉 병합 25.6ms(참고 목표 20ms 미달), 전체 선택 이동 364ms·영역 선택 348ms·콜드 전환 170ms 남음.
