@@ -714,3 +714,22 @@ GitHub 신규 이슈 #22("installer로 설치 시 기존 버전 있는지 체크
 매우 저위험, 요청2는 `image_browser.py`/`inference_image_list.py` 각각 소규모 diff로
 저위험 — 둘 다 "사소한 버그 수정/UX 디테일" 수준이라 실행 확인 수준 검증으로 충분,
 골든패스 수준 검증은 불필요하다고 판단(단, 리더 재량).
+
+## 2026-11-28 — Continual training(이어서 학습: Resume / Fine-tune) 스펙
+
+### 한 일
+- `trainer.py`, `training_tab.py`, `config_form.py`, `inference_engine.py`, `dataset.py`, `i18n.py`, `SECURITY.md`,
+  `release.ini` 읽고 설계. 스펙: [docs/specs/continual-training-2026-11-28.md](../specs/continual-training-2026-11-28.md).
+- 핵심 발견: (1) 체크포인트 config 에 optimizer/epochs 없음, 무시드 셔플+인덱스 기반 분할이라 이미지 추가 시
+  인덱스도 변동 → val 은 **파일명**으로 저장해야 함. (2) `if history` 가 BUG-026/stop 분기에 쓰여 history seed 시 회귀 →
+  `run_epochs_done` 분리 필수. (3) optimizer/scheduler `load_state_dict` 가 UI 의 lr/스케쥴러 값을 덮어씀 → Resume 은
+  체크포인트 state 우선, LR 변경은 Fine-tune. (4) OneCycle 은 총 스텝 고정이라 지평 초과 차단 필요. (5) 추론 엔진의
+  `strict=False` 는 재사용 금지(strict 로드가 안전장치). (6) `weights_only` 정책이 문서/코드에 없음 → `weights_only=False`
+  금지를 SECURITY.md 에 1줄 추가 권고. 신규 포맷 키는 전부 optional(하위 호환).
+- 로직은 Qt 무의존 `app/core/continual.py` 로 분리해 `trainer.py` diff 최소화(속도 최적화 라운드와 충돌 완화).
+- `docs/roadmap.md`에 "Continual training" 절 추가, `docs/decisions-needed.md` 에 D1~D3 등록(권고안 포함).
+- 스파이크 불필요(기술 선택지 실측 필요 없음). 디자이너 경량 목업 1건 필요(배치·경고 위계·큐 배지). 코드 무수정.
+
+### 상태
+완료 — 다음: 리더가 D1~D3 확인(권고안 진행 가능) → Step A + 디자이너 병렬 → 속도 라운드 머지 후 Step B → Step C →
+검증(골든 패스). 버전 MINOR(1.14.0 예상).

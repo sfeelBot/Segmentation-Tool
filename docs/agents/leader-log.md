@@ -5,7 +5,20 @@
 
 ## 현재 상황 요약
 
-> **[최신, 2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
+> **[최신, 2026-12-01] 학습 속도 개선 완료(브랜치 유지·병합 보류) + Continual training 재브레인스토밍
+> 중단 상태.** (1) 속도: 브랜치 `perf/training-speed-20261130`(워크트리
+> `D:/segmentation model-speed`, 커밋 `6226125..efa9725`, v1.13.4 준비, 태그·push·병합 없음) — SDD
+> 7개 Task + 최종 리뷰 + verifier 통과. 실측: GPU 100 epoch 환산 약 10.5h→약 2.94h(목표 3h 달성),
+> CPU 약 139.9h→약 76.6h(목표 24h 미달, 개선 1.4~1.8배). 설계서
+> `docs/superpowers/specs/2026-11-30-training-speed-design.md`. 사용자가 "브랜치 유지"를 선택, main
+> 작업 폴더의 커밋 안 된 dataset.py/trainer.py 변경과 충돌 가능 → 통합은 continual 이후 재결정.
+> `docs/roadmap.md` 속도 항목 갱신은 병합 후(미수행). (2) Continual 재설계 결정(설계서 미작성, 코드
+> 변경 없음): 우선=이미지 추가 후 가중치만 불러와 새 학습, 같은 클래스, 기존+신규 이미지 모두 학습,
+> 검증=이전 검증 유지+신규 이미지 약 20% 추가(방식 B), 체크포인트에 학습·검증 이미지 목록 저장,
+> 구현 방식 1번(체크포인트 기록+작은 core 모듈) 승인. 미확정: 옛 체크포인트(목록 없음) 처리(경고 후 무작위
+> 분할 vs 차단). 이후: designer UI 명세 → 설계서 → 계획. 병합 조율 세션에 위 내용 전달함(전달 확인 불가).
+
+> **[2026-11-06 (13)] GitHub issue #41("학습 취소 에러 발생") 수정 —
 > commit 완료(`a92b37f`), tag `v1.13.3`, push는 사용자 확인 필요.**
 > 사용자 요청: "issue #41 확인해줘." `gh issue view 41`로 확인 — zone 에디션
 > 설치본(`SegmentationModelUIZone`)에서 학습 취소 시
@@ -1087,3 +1100,23 @@ worktree(`feature/zone-analysis-tab`)에도 독립 반영 — zone은 `release.i
 범프, `docs/CHANGELOG.md`에 `[zone-v1.14.0]` 추가. 사용자가 완료 후 zone·
 main 모두 push를 이미 명시적으로 요청했으므로, 두 브랜치 커밋 완료 후 바로
 push 진행.
+
+## 2026-11-28 — 학습 속도 최적화 + continual training
+사용자 요청: (1) AI 학습이 너무 느리니 최적화 가능한 부분 조사, (2) continual training 기능 추가.
+리더가 trainer.py·dataset.py를 읽어 병목 후보 A~H(num_workers=0, CPU 정규화, 매 step loss.item() 동기화,
+zero_grad/channels_last/cudnn.benchmark 미적용, validation 매 epoch 등)를 정리해 사용자 확인을 받음.
+사용자 결정: 최적화는 "먼저 실측 후 적용", continual은 Resume+Fine-tune 둘 다(체크포인트 선택+모드 토글).
+위임: 스파이크(general-purpose, 실측·코드 수정 없음) + planner(스펙) 병렬 호출.
+planner 결과: docs/specs/continual-training-2026-11-28.md. 결정 D1(Fine-tune num_classes 불일치=차단),
+D2(Resume epochs=총 목표 epoch), D3(새 prefix·원본 불변) 모두 사용자가 권고안으로 확정 → decisions-needed.md에서 삭제.
+다음: 구현 Step A(app/core/continual.py+테스트, trainer.py 무변경)와 디자이너 목업 병렬 진행.
+Step B(trainer.py 훅)는 스파이크 결과 기반 속도 최적화 라운드와 같은 영역이라 속도 라운드 이후로 순서 조정 예정.
+
+## 2026-11-30 ~ 12-01 — 학습 속도 개선 + Continual training 재브레인스토밍
+
+- 사용자 요청: (1) train 속도 개선(논문·GitHub 조사 → 현재 구조와 비교 → 변경, 같은 학습 전/후 수치 보고, 실측), (2) continual training 추가. 두 기능 모두 기존 설계가 아니라 브레인스토밍부터 재시작, 기준선은 GPU·CPU 각각.
+- 브레인스토밍(속도): 사용자 환경 20MP 컬러 ×약 100장, Attention U-Net. 목표 GPU 3h(처음 12h에서 상향 — 기준선 10h가 목표보다 낮아 말이 안 된다는 지적), CPU 24h. 결과에 영향을 주는 방법(bf16·해상도·패치 수 축소) 금지, 캐시 디스크 저장 허용(작업 후 삭제). 리더가 스크래치에서 기준선·GPU 하한(연산 한계)·channels_last 역효과(fp16 BN NHWC 13배) 실측 → 설계서 승인.
+- 구현: SDD(서브에이전트 구동) 7 Task. T1 캐시 모듈(수정 2라운드), T2 데이터셋 연동(수정 1라운드: 쓰기 가능 복사·cache_dir 고정), T3 하네스+prefetch(측정 규칙으로 채택), T4 GPU 하이브리드 레이아웃(미채택), T5 CPU 튜닝(채택, 수정 1라운드: 전역 상태 원복), T6 전/후 벤치(문서 정정 2라운드), T7 버전·문서. 최종 whole-branch 리뷰 → 수정 웨이브 1회(CACHE_VERSION, 디스크 여유 가드 등) → verifier 통과. Rulings R1~R7 사용자에게 보고함.
+- 외부 액션: 없음(push·태그·병합 안 함). 사용자 선택: 브랜치 유지. 병합 조율 세션에 상태 2회 전달(전달 확인 불가).
+- Continual 브레인스토밍 진행 상태: 위 '현재 상황 요약' 참고. 여기서 사용자 요청으로 중단.
+- 2026-12-01 병합: 사용자 결정 "속도개선 먼저 병합" + "패치로 백업 후 두 파일 되돌리기". main 작업 폴더의 미커밋 dataset.py/trainer.py 변경(2026-11-28 continual Step B 훅·_render_mask 최적화)을 `D:/segmentation model-backup-20261201/`(패치+사본)에 백업 후 두 파일만 되돌리고 로컬 main 을 fast-forward(6226125→efa9725), 테스트 163 passed. 병합 조율 세션이 별도로 origin/main 에 병합·push(12123b9)·v1.13.4 태그 push — 로컬 main 은 그 조상(CLAUDE.md 만 차이, 미커밋 CLAUDE.md 와 충돌 예상 → 사용자 판단). continual 은 origin/main 기준 새 워크트리 `D:/segmentation model-continual`(브랜치 feat/continual-training-20261201, 로컬 전용)에서 진행. designer 가 속도 워크트리에 UI 명세 작성 중 → 끝나면 새 워크트리로 이동 후 속도 워크트리·브랜치 정리.

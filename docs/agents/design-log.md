@@ -206,3 +206,77 @@ Before/After로 다시 그림 — Artifact 4·5절.
 
 **상태**: 목업 완료, 사용자 승인 대기 (구현 착수 전 필수). 기존 두 Artifact(아이콘/레이아웃
 라운드2)는 이 통합본으로 대체 — 다음 구현 라운드는 이 Artifact를 기준으로 진행할 것.
+
+---
+
+## 2026-10-27 — 공유 위젯 스펙(브러시 툴바/이미지 리스트) UI 검토 완료
+
+`docs/specs/shared-widgets-toolbar-viewer-imagelist-2026-10-27.md` 검토 요청(구현 에이전트
+병행 작업 중). 코드 구현은 하지 않음 — 레이아웃/아이콘 배치 의견 + Artifact 목업만 제공.
+
+**Artifact URL**: https://claude.ai/artifact/JCDzgSR8Lry1HntVz1J28x
+
+### 검토 대상
+- `app/tabs/labeling_tab.py` `_build_toolbar()`(기존 순서: 폴리곤 Q·브러시 W·채움 E·
+  지우개 R·영역삭제 D·select A·pan S), `app/widgets/image_browser.py`
+  (`_STATUS_STYLE`/`_STATUS_ICON_SIZE`/좌측 패널 레이아웃), `app/widgets/
+  inference_image_list.py` 현재 구조.
+
+### 의견 (4건, 스펙 번호 순)
+
+1. **아이콘 배치 순서 — 기존 순서 그대로 유지 권장.** 현재 툴바 좌→우 순서가 키보드
+   단축키 Q/W/E/R/D/A/S 와 정확히 1:1 공간 대응한다(`keyPressEvent` 확인: Q=polygon,
+   W=brush, E=brush_fill, R=eraser, D=eraser_flood, A=select, S=pan — 좌측 토글 순서와
+   동일). 스펙은 "완전히 동일한 순서 유지 불필요"라 했지만, 공유 클러스터를 한 덩어리로
+   묶어 폴리곤/select/fill 사이에서 빼내면 이 좌표 대응이 깨진다. `BrushToolbar`는 호스트가
+   만든 `QToolBar`에 `addAction()`을 호출하는 컨트롤러일 뿐이라 호출 순서를 기존 그대로
+   (공유/로컬 인터리빙) 유지하는 데 추가 비용이 없음 — 바꿀 이유가 없으면 안 바꾸는 쪽 권장.
+2. **flood-eraser/blob-delete 통합 아이콘 — 같은 아이콘 + 탭별 툴팁 차등이면 충분.**
+   두 탭은 동시에 보이지 않고(탭 전환 UI) 캔버스 맥락 자체가 다르므로 아이콘 공유로 인한
+   혼란 리스크는 낮음. 존분석 탭이 이미 같은 `tool_eraser_flood` 아이콘을 blob-delete에
+   쓰고 있어(스펙 1.2절 확인) 시각 언어가 이미 통일돼 있었던 점도 근거. 별도 아이콘 제작은
+   현재 소비자(라벨링+존분석 2개)에 비해 과한 투자.
+3. **R분석 탭 `show_delete_region=False` — API 설계 그대로 가도 됨, 시각적 구멍 없음.**
+   단, 구현 시 "액션을 만들지 않음"(생성 자체를 스킵)과 "만들고 `setVisible(False)`로
+   숨김" 중 전자를 권장 — `QToolBar`는 왼쪽부터 빈틈없이 채우므로 후자든 전자든 레이아웃
+   구멍은 생기지 않지만, 전자가 2단계(존분석/R분석 반영) 구현 시 혼동을 덜 남긴다.
+4. **이미지 리스트 통합 — 그대로 포팅이면 레이아웃 리스크 없음, 다만 두 가지 디테일 확인
+   필요.** (a) 현재 `InferenceImageList`는 제목(`"이미지 목록"`, 비-i18n 하드코딩)을
+   검색창 위 별도 줄로 그리는데, `ImageBrowser`는 제목+버튼 3개를 한 행에 병합해 세로
+   공간을 아낀다 — `editable=True` 버튼 행을 별도 줄로 추가하면 좌측 패널(최소폭150px,
+   세로 스플리터 stretch 3:2, 최소높이 80px) 안에서 트리 노출 줄 수가 기존보다 줄어든다.
+   `ImageBrowser`식 "제목 좌 + 버튼 우" 한 줄 병합을 권장. 제목 텍스트도 `t("ui.image_browser")`
+   i18n 키로 통일할 것(현재 `InferenceImageList`는 하드코딩 "이미지 목록"). (b) 상태 아이콘
+   치수 — 트리 안 아이콘은 14px(`_STATUS_ICON_SIZE`), 범례 아이콘은 12px로 서로 다르다.
+   하나의 상수로 통일 포팅하면 범례가 트리보다 커 보이는 미세 회귀 발생 — 두 치수를
+   구분해서 포팅할 것. 그 외(상태 아이콘 3색 `#10b981`/`#60a5fa`/`#4b5563`, 검색/정렬/
+   범례/진행바 구조)는 기존 `ImageBrowser` UI를 그대로 포팅하는 작업이라 신규 레이아웃
+   리스크 없음.
+
+색상(`#374151` 테두리, `#111418`/`#1a1d23` 배경, `#60a5fa` 액센트)은 기존 다크 테마
+팔레트와 전부 일치 — 스펙에 새 색상 도입 없음. 단축키(Q/W/E/R/D/A/S) 자체는 스펙상
+코드 변경 없음, 의견 1의 우려는 "아이콘 재배치로 인한 체감 단축키 위치 변화" 방지 목적.
+
+**상태**: 검토 완료, 구현 에이전트 참고용 — 사용자 승인 대기 항목 없음(구체적 레이아웃
+변경 제안이 아니라 "기존 유지/디테일 주의" 위주 의견).
+
+---
+
+## 2026-11-28 — continual training 선택 UI 경량 목업 완료, 사용자 확인 대기
+
+`docs/specs/continual-training-2026-11-28.md` §4 기준. 코드 구현 없음(목업만).
+
+**Artifact URL**: https://claude.ai/artifact/DwFgqwiQe5Ag5NBm74hMWh
+
+### 상태 4종
+기본(체크포인트 없음 비활성 / 해제) · Resume 정상 + Fine-tune · 경고 2종 · 차단 2종(epochs<=N, num_classes 불일치).
+
+### 명세 (구현 에이전트용)
+- **배치**: 별도 그룹박스 아님. 큐 그룹박스 안 `add_row`(이름/모델/작업 추가) 바로 아래, 큐 목록 위에 `이어서 학습` 한 블록(좌측 3px 보더 컨테이너, 배경 #1f2329). add_row 는 이미 가로로 빡빡해 같은 줄에 넣지 않는다. 체크 해제 시 하위 컨트롤(콤보/라디오/keep_val/상태)은 접어서 큐 높이 확보.
+- **Resume 안내 + epochs 라벨**: ConfigForm 쪽(epochs 입력 바로 아래)에 정보색 #93c5fd 11px "Resume: 옵티마이저·스케쥴러 설정은 체크포인트 값 사용". 라벨은 "목표 총 epoch (현재 N)"로 교체, Fine-tune/해제 시 원복. Resume 중 옵티마이저/LR/스케쥴러 입력은 비활성(회색, "무시됨" 시각화). 모델 콤보는 체크포인트 model_source 로 자동선택+잠금.
+- **색 위계(기존 팔레트만, 신규 색 없음)**: 정보 #93c5fd / 정상 #6ddf6d(보더 #10b981) / 경고 #fbbf24(보더, log_panel WARNING 과 동일) / 에러 #f87171(보더, loss_chart·CUDA 배너와 동일). 컨테이너 좌측 3px 보더는 CUDA 배너 패턴 재사용. 색 단독 의존 금지 — 접두 ✓/⚠/✕ 병기.
+- **비활성 규칙**: 체크포인트 없음→전체 비활성+툴팁 / epochs<=N→Resume 라디오만 회색+사유(Fine-tune 가능) / 차단(num_classes·프리셋)→라디오·체크 회색, "작업 추가"는 기본 :disabled 스타일. 체크 해제는 항상 가능(탈출구). Resume 시 keep_val 은 on+잠금(툴팁 "Resume 은 항상 유지").
+- **큐 배지**: 항목 텍스트 뒤 11px 라운드 3px 배지. Resume = 글자 #93c5fd / 보더 #60a5fa / 배경 #1e3a5f, 문구 `Resume ←name@N`; Fine-tune = 글자·보더 #fbbf24 / 배경 #1f1a0d, 문구 `Fine-tune ←name`(경고톤으로 "처음부터 재시작" 구분). 아이콘은 기존 상태 아이콘 유지(배지는 QListWidgetItem 텍스트가 아니라 setItemWidget 또는 접미 텍스트 — 구현 에이전트 선택; 단순안은 접미 텍스트 `[Resume ←학습1@30]`).
+- **접근성/탭 순서**: 작업 이름 → 모델 → 작업 추가 → 이어서 학습 체크 → 체크포인트 콤보 → Resume → Fine-tune → keep_val → 큐 목록. 단, 시각 순서(add 버튼이 위)와 일치하도록 setTabOrder 로 `체크 → 콤보 → 라디오 → keep_val` 을 모델 콤보 뒤·작업 추가 앞에 삽입 권고. 라디오는 QButtonGroup, 화살표키 이동. 신규 단축키 없음 — 라벨 `&` 니모닉도 쓰지 않음(기존 코드에 학습 탭 단축키/니모닉 0건 확인: 기존 단축키는 라벨링 Q/W/E/R/D/A/S/T·Ctrl+Z/C 뿐이라 충돌 없음). 포커스 보더 #60a5fa 는 전역 QComboBox:focus 재사용. 비활성 사유는 툴팁 + 상태 라벨 둘 다 제공. i18n `train.continual.*` ko/en 동시.
+
+**상태**: 목업 완료, 사용자 확인 대기(Step C 착수 전). Step A/B 는 목업 대기 없이 진행 가능.
