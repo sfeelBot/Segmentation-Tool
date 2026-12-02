@@ -1125,3 +1125,16 @@ Step B(trainer.py 훅)는 스파이크 결과 기반 속도 최적화 라운드�
   - Ruling: Task 2 수정 라운드 2의 한 줄 변경(`rle_decode` 소유 배열)은 별도 재리뷰 없이 최종 리뷰·verifier에 포함 — 틀렸다면 디코딩 마스크 속성 차이가 최종 단계에서 드러남(드러나지 않음).
   - Ruling: BUG-071(P3, 인메모리 `AnnotationItem.order`가 저장 후 갱신되지 않음, 저장 JSON·화면 무영향)은 수정하지 않고 Open으로 둠 — 기준선의 의도하지 않은 부작용이고 읽는 곳이 없음 — 틀렸다면 드문 경로에서 순서 값이 어긋남(다음 저장이 덮어씀).
   - 알려진 한계: 폴리곤 닫기 같은 클래스 접촉 병합 25.6ms(참고 목표 20ms 미달), 전체 선택 이동 364ms·영역 선택 348ms·콜드 전환 170ms 남음.
+
+## 2026-12-02 — 병합 조율 세션 후속: 브랜치 정리·sync·이월 사항 처리
+
+사용자 요청: 병합 업무 1(main→zone sync)·2(로컬 zone 워크트리 갱신)·3(병합 끝난 브랜치·워크트리 정리)·5(로그·로드맵)와
+학습 속도 이월 사항(9번) 진행 후 결과 보고.
+
+- main: 로컬 main 미커밋 하네스 개편 문서를 커밋(0864d01)하고 origin/main과 병합(447d7ef, 리더 로그 양쪽 보존) 후 push.
+- zone: PR #45(CLAUDE.md→AGENTS.md 포인터화, zone 전용 규칙은 별도 절 보존)·#46(main 447d7ef 반영; roadmap은
+  zone 항목 유지+main 절 추가) 일반 merge로 병합, 로컬 zone 워크트리 fast-forward(미추적 AGENTS.md·.codex는 백업 후 교체).
+- 정리: 병합 끝난 워크트리 4개(claudemd·mainmerge·merge·sync-20261130)와 로컬 브랜치 14개, 원격 브랜치 8개 삭제.
+  세션 소유 워크트리(r-save·label-perf·zone-perf·continual)와 zone-work(미추적 임시 폴더 8개)는 남김.
+- 이월 사항: `fix/cache-prune-prefetch-close-20261202`(v1.13.6) — 삭제된 이미지의 캐시 정리(`prune_cache`)와 학습 예외 시
+  `_prefetch` close 보장, 테스트 2개 추가(235 passed, DLL 수집 오류 1건 기존). push·태그는 사용자 승인 대기.
