@@ -74,6 +74,17 @@ append-only가 아니라 최신 상태로 덮어쓴다. 상세 이력은 [docs/C
 - 실행 순서: **A(단독, 최우선) → B+C(순차, `trainer.py` 공유 파일이라 A 완료·검증 후
   진행)**. 사용자 결정 필요 지점 없음(`docs/decisions-needed.md` 등록 없음).
 
+## Continual training — 이어서 학습 (2026-11-28 기획 완료)
+
+학습 탭에서 체크포인트 선택 + 모드 토글: **Resume**(모델·옵티마이저·스케쥴러·epoch 복원, N+1부터) /
+**Fine-tune**(가중치만, 나머지 새로 시작). 스펙: [docs/specs/continual-training-2026-11-28.md](specs/continual-training-2026-11-28.md).
+결정 대기 D1~D3(권고안 있음) → [decisions-needed.md](decisions-needed.md). 버전: MINOR(1.13.3 → 1.14.0 예상).
+- [ ] Step A — `app/core/continual.py`(호환성 검사·strict 로드·val 분할 상속·이력 seed) + `tests/test_continual.py` (trainer.py 무수정, 즉시 착수 가능)
+- [ ] 디자이너 경량 목업 — 선택 위젯 배치·경고 색 위계·큐 배지 (Step A 와 병렬)
+- [ ] Step B — `trainer.py` 훅(TrainingConfig 3필드, 체크포인트 신규 optional 키, BUG-026 분기 `run_epochs_done` 수정) — **학습 속도 최적화 라운드 머지 후**(같은 파일 충돌 회피)
+- [ ] Step C — `continual_selector.py` + `training_tab.py` 연결 + i18n ko/en + 문서(AI_MODEL/GUI/SECURITY)
+- [ ] 검증 — 골든 패스(학습→Resume→Fine-tune→차단 경로→추론) 필수(주요 기능 추가 라운드)
+
 ## 추론 탭 (`app/tabs/inference_tab.py`)
 - [x] 체크포인트 선택 → 학습 당시 모델 자동 인스턴스화
 - [x] 학습 큐 활성 중 이미지·라벨·클래스·프로젝트 변경 및 앱 종료 경고 차단
@@ -1742,3 +1753,15 @@ QA.md BUG-033(P1) 참고. 순수 로그 덤프로 접수된 반복 크래시(`nu
 - 위 UI/UX 재편·GitHub 이슈 VOC·exe 패키징·존 분석 탭 외 추가 신규 기능 요청 없음. 새
   요청은 [docs/agents/leader-log.md](agents/leader-log.md)에 먼저 기록된 뒤 이 로드맵에
   반영된다.
+
+## 학습 속도 개선 (2026-11-30 완료, v1.13.4 병합·태그됨)
+
+- [x] raw memmap 캐시(`app/core/image_cache.py`, `<프로젝트>/cache/`) + `SegmentationDataset` 연동(패치 바이트 동일)
+- [x] 학습 로딩 prefetch 스레드, CPU 튜닝(스레드=논리코어, channels_last, 종료 시 원복)
+- [x] 전/후 실측: GPU 100 epoch 환산 약 10.5h → 약 2.94h(목표 3h 달성), CPU 약 139.9h → 약 76.6h(목표 24h **미달**, 개선 1.4~1.8배). 설계서·결과: [docs/superpowers/specs/2026-11-30-training-speed-design.md](superpowers/specs/2026-11-30-training-speed-design.md)
+- [x] 미적용(측정상 느림/결과 영향): GPU 하이브리드 NHWC, bf16, 해상도·패치 수 축소 — CPU 24h 에는 결과 영향 방법이 필요(사용자 결정 사항)
+- [ ] 향후: 삭제한 이미지의 캐시 파일 정리(이미지당 ≈80MB 잔존, 현재는 cache 폴더 삭제로 해결)
+
+## Continual training — 재설계 진행 중 (2026-12-01)
+
+이전 설계(2026-11-28)는 폐기, 브레인스토밍부터 재시작. 확정: 이미지 추가 후 가중치만 불러와 새 학습(같은 클래스), 검증 분할 방식 B(이전 검증 유지 + 신규 이미지 약 20% 추가), 체크포인트에 학습·검증 이미지 목록 저장, 옛 체크포인트는 누수 경고 후 무작위 분할. 후속: 전체 상태 복원(중단 학습 이어가기). 브랜치 `feat/continual-training-20261201`(origin/main v1.13.4 기준). 진행: designer UI 명세 → 설계서 → 계획.

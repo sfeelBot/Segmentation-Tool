@@ -1,0 +1,25 @@
+{
+  "env": {
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1",
+    "PONYTAIL_SUBAGENT_MATCHER": "^(implementer|general-purpose)$"
+  },
+  "permissions": {
+    "ask": ["Bash(git push *)", "PowerShell(git push *)"],
+    "deny": ["Skill(archify)", "Skill(archify-pr)"]
+  },
+  "enabledPlugins": {
+    "superpowers@claude-plugins-official": true,
+    "ponytail@ponytail": true,
+    "understand-anything@understand-anything": true,
+    "mattpocock-skills@claude-plugins-official": false,
+    "agent-skills@addy-agent-skills": false,
+    "ecc@ecc": false,
+    "caveman@caveman": false,
+    "andrej-karpathy-skills@karpathy-skills": false,
+    "document-skills@anthropic-agent-skills": false,
+    "example-skills@anthropic-agent-skills": false,
+    "taste-skill@taste-skill": false,
+    "ui-ux-pro-max@ui-ux-pro-max-skill": false,
+    "impeccable@impeccable": false
+  }
+}

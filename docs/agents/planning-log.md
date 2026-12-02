@@ -2452,3 +2452,27 @@ i18n.py를 건드리지 않고 각자 담당 파일에서 `t()` 호출로 치환
 - 핵심 수정: D1 스탬프별 bbox 직접 대입(합집합 방식은 긴 획에서 5배 느림 실측), D4 레이어 키에 클래스 색 + 캐시 QImage 재대입 + 기존 테스트 2건 패치 대상 교체, D6 캐시를 `zone_blob_stats` 호출 단위로(원 없을 때 "미분류" 동작 보존), D2와 함께 `bench_r_tab.py` hook 1줄, D8 `set_mask_opacity` 무변경.
 - 목표 조정: R `cell_switch_to_50img` 중앙값(재방문 ≤100/150)·max(첫 방문 ≤1200/1800) 분리(52→54행), Zone `image_switch_list_warm` e0 ≤330/450, `conf_threshold_change` ≤600/850, 회귀 감시 "+20% 또는 +1.0 ms".
 - 사용자 결정 필요 새 사항 없음. 상태: 완료 — 다음: 구현(5절 단계 0~8).
+완료 — 다음: 리더가 두 요청을 구현 에이전트에 위임(서로 다른 파일이라 병렬 가능).
+요청1은 `app/core/project.py` 프로퍼티 1줄 + `project_start_dialog.py` 1줄 삭제로
+매우 저위험, 요청2는 `image_browser.py`/`inference_image_list.py` 각각 소규모 diff로
+저위험 — 둘 다 "사소한 버그 수정/UX 디테일" 수준이라 실행 확인 수준 검증으로 충분,
+골든패스 수준 검증은 불필요하다고 판단(단, 리더 재량).
+
+## 2026-11-28 — Continual training(이어서 학습: Resume / Fine-tune) 스펙
+
+### 한 일
+- `trainer.py`, `training_tab.py`, `config_form.py`, `inference_engine.py`, `dataset.py`, `i18n.py`, `SECURITY.md`,
+  `release.ini` 읽고 설계. 스펙: [docs/specs/continual-training-2026-11-28.md](../specs/continual-training-2026-11-28.md).
+- 핵심 발견: (1) 체크포인트 config 에 optimizer/epochs 없음, 무시드 셔플+인덱스 기반 분할이라 이미지 추가 시
+  인덱스도 변동 → val 은 **파일명**으로 저장해야 함. (2) `if history` 가 BUG-026/stop 분기에 쓰여 history seed 시 회귀 →
+  `run_epochs_done` 분리 필수. (3) optimizer/scheduler `load_state_dict` 가 UI 의 lr/스케쥴러 값을 덮어씀 → Resume 은
+  체크포인트 state 우선, LR 변경은 Fine-tune. (4) OneCycle 은 총 스텝 고정이라 지평 초과 차단 필요. (5) 추론 엔진의
+  `strict=False` 는 재사용 금지(strict 로드가 안전장치). (6) `weights_only` 정책이 문서/코드에 없음 → `weights_only=False`
+  금지를 SECURITY.md 에 1줄 추가 권고. 신규 포맷 키는 전부 optional(하위 호환).
+- 로직은 Qt 무의존 `app/core/continual.py` 로 분리해 `trainer.py` diff 최소화(속도 최적화 라운드와 충돌 완화).
+- `docs/roadmap.md`에 "Continual training" 절 추가, `docs/decisions-needed.md` 에 D1~D3 등록(권고안 포함).
+- 스파이크 불필요(기술 선택지 실측 필요 없음). 디자이너 경량 목업 1건 필요(배치·경고 위계·큐 배지). 코드 무수정.
+
+### 상태
+완료 — 다음: 리더가 D1~D3 확인(권고안 진행 가능) → Step A + 디자이너 병렬 → 속도 라운드 머지 후 Step B → Step C →
+검증(골든 패스). 버전 MINOR(1.14.0 예상).
