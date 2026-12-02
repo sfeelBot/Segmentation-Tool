@@ -1763,7 +1763,7 @@ QA.md BUG-033(P1) 참고. 순수 로그 덤프로 접수된 반복 크래시(`nu
 - [x] 학습 로딩 prefetch 스레드, CPU 튜닝(스레드=논리코어, channels_last, 종료 시 원복)
 - [x] 전/후 실측: GPU 100 epoch 환산 약 10.5h → 약 2.94h(목표 3h 달성), CPU 약 139.9h → 약 76.6h(목표 24h **미달**, 개선 1.4~1.8배). 설계서·결과: [docs/superpowers/specs/2026-11-30-training-speed-design.md](superpowers/specs/2026-11-30-training-speed-design.md)
 - [x] 미적용(측정상 느림/결과 영향): GPU 하이브리드 NHWC, bf16, 해상도·패치 수 축소 — CPU 24h 에는 결과 영향 방법이 필요(사용자 결정 사항)
-- [ ] 향후: 삭제한 이미지의 캐시 파일 정리(이미지당 ≈80MB 잔존, 현재는 cache 폴더 삭제로 해결)
+- [x] 삭제한 이미지의 캐시 파일 정리 — 데이터셋 생성 시 `prune_cache()` (v1.13.6)
 
 ## Continual training — 재설계 진행 중 (2026-12-01)
 
